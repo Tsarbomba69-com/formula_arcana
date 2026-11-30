@@ -114,6 +114,9 @@ cmd_test() {
 
     echo "[odin] Running algebra tests..."
     odin test "${SRC_DIR}/algebra" ${VET_FLAGS}
+
+    echo "[odin] Running hot-reload ABI tests..."
+    odin test "${SRC_DIR}/hot_reload" ${VET_FLAGS}
 }
 
 cmd_clean() {

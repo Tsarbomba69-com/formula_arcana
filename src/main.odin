@@ -117,6 +117,33 @@ host_end_clip :: proc "c" (user_data: rawptr) {
 	state.renderer.end_clip()
 }
 
+host_begin_layer :: proc "c" (user_data: rawptr, x, y, width, height: f32) -> u32 {
+	context = host_context()
+	state := (^Host_State)(user_data)
+	if state.renderer.begin_layer == nil { return 0 }
+	return state.renderer.begin_layer({x, y, width, height}) ? 1 : 0
+}
+
+host_end_layer :: proc "c" (user_data: rawptr) {
+	context = host_context()
+	state := (^Host_State)(user_data)
+	if state.renderer.end_layer != nil { state.renderer.end_layer() }
+}
+
+host_draw_melt :: proc "c" (
+	user_data: rawptr,
+	x, y, width, height: f32,
+	melt, seed, time, tile_height: f32,
+) {
+	context = host_context()
+	state := (^Host_State)(user_data)
+	if state.renderer.draw_melt == nil { return }
+	state.renderer.draw_melt(
+		{x, y, width, height},
+		{melt = melt, seed = seed, time = time, tile_h = tile_height},
+	)
+}
+
 init_host :: proc(app: ^Game) {
 	app.host_state.tex_mgr = platform.init_texture_manager()
 	app.host_state.font_mgr = platform.init_font_manager()
@@ -138,6 +165,9 @@ init_host :: proc(app: ^Game) {
 		draw_texture = host_draw_texture,
 		begin_clip   = host_begin_clip,
 		end_clip     = host_end_clip,
+		begin_layer  = host_begin_layer,
+		end_layer    = host_end_layer,
+		draw_melt    = host_draw_melt,
 	}
 	app.reloader = hot_reload.make_dev_reloader()
 }
@@ -147,6 +177,7 @@ shutdown_host :: proc(app: ^Game) {
 	hot_reload.destroy_dev_reloader(&app.reloader)
 	platform.destroy_texture_manager(&app.host_state.tex_mgr)
 	platform.destroy_font_manager(&app.host_state.font_mgr)
+	platform.destroy_layer_effects()
 }
 
 collect_events :: proc(app: ^Game) -> []hot_reload.Hot_Event {

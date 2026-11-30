@@ -23,6 +23,7 @@ gp_draw_formula_animation :: proc(v: ^Gp_View, box: shared.Rect) {
 	case Gameplay_Scale_Animation: gp_draw_scale_animation(v, frame, a, payload)
 	case Gameplay_Swap_Animation: gp_draw_swap_animation(v, frame, a, payload)
 	case Gameplay_Distribution_Animation: gp_draw_distribution_animation(v, frame, a, payload)
+	case Gameplay_Restart_Animation: gp_draw_restart_animation(v, frame, a, payload)
 	}
 	if rewinding { gp_draw_rewind_overlay(v, box, a) }
 }
@@ -35,9 +36,19 @@ gp_draw_animation_banner :: proc(v: ^Gp_View, box: shared.Rect, text: string) {
 	gp_text(v, text, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, v.s.fonts.mono, .Center)
 }
 
+// How tokens come and go mid-animation.
+Gp_Transient_Style :: enum {
+	Fade, // forward: a plain cross-fade
+	Melt, // rewind: tiles melt into a puddle, or re-form out of one
+}
+
+gp_transient_style :: proc(playback: Gameplay_Playback) -> Gp_Transient_Style {
+	return playback == .Rewind ? .Melt : .Fade
+}
+
 // A token that appears (presence 0 → 1) or vanishes (1 → 0) mid-animation. The
-// one place that decides HOW tokens come and go; today a fade in both playbacks.
-// (A rewind-only effect, e.g. melting, belongs here, keyed on playback.)
+// one place that decides HOW tokens come and go. Rewinds play time backwards, so
+// a token that vanished during the move re-forms, and one that appeared melts.
 gp_draw_transient_token :: proc(
 	v: ^Gp_View,
 	token: Token,
@@ -46,9 +57,193 @@ gp_draw_transient_token :: proc(
 	presence: f32,
 	draw_tile: bool,
 ) {
-	alpha := u8(math.round(255 * clamp(presence, 0, 1)))
-	if alpha == 0 { return }
-	gp_draw_formula_token(v, token, r, font_size, alpha, draw_tile)
+	switch gp_transient_style(v.s.formula_animation.playback) {
+	case .Fade:
+		alpha := u8(math.round(255 * clamp(presence, 0, 1)))
+		if alpha == 0 { return }
+		gp_draw_formula_token(v, token, r, font_size, alpha, draw_tile)
+	case .Melt:
+		if gp_draw_shader_melting_token(v, token, r, font_size, presence, draw_tile) { return }
+		gp_draw_melting_token(v, token, r, font_size, presence, draw_tile) // fallback
+	}
+}
+
+// ---- Shader melt -------------------------------------------------------------------
+
+// The layer region for one melting tile: the tile itself, a little sideways room
+// for the wobble, and room below for the drips to fall into.
+gp_melt_area :: proc(r: shared.Rect) -> shared.Rect {
+	side := r.w * 0.15
+	return {r.x - side, r.y, r.w + 2 * side, r.h * 2.2}
+}
+
+// Draws the token solid into an offscreen layer, then composites it through the
+// melt effect. False when the renderer has no layers (or refuses one): the
+// caller then draws the rect melt instead.
+gp_draw_shader_melting_token :: proc(
+	v: ^Gp_View,
+	token: Token,
+	r: shared.Rect,
+	font_size: f32,
+	presence: f32,
+	draw_tile: bool,
+) -> bool {
+	if v.r.begin_layer == nil || v.r.end_layer == nil || v.r.draw_melt == nil { return false }
+	if presence <= 0 { return true } 	// fully melted: nothing left to draw
+	if presence >= 1 { 	// solid: no effect needed
+		gp_draw_formula_token(v, token, r, font_size, 255, draw_tile)
+		return true
+	}
+
+	area := gp_scaled(v, gp_melt_area(r))
+	if !v.r.begin_layer(area) { return false }
+	gp_draw_formula_token(v, token, r, font_size, 255, draw_tile)
+	v.r.end_layer()
+
+	v.r.draw_melt(
+		area,
+		{
+			melt = 1 - clamp(presence, 0, 1),
+			seed = f32(gp_token_seed(token) & 0xFFFF) / 0xFFFF,
+			time = v.s.formula_animation.elapsed,
+			tile_h = r.h * v.scale,
+		},
+	)
+	return true
+}
+
+// Restart: both formulas sit in their own slots; every token is transient, so
+// during the rewind the abandoned formula melts and the start formula re-forms.
+gp_draw_restart_animation :: proc(
+	v: ^Gp_View,
+	box: shared.Rect,
+	a: Gameplay_Animation,
+	payload: Gameplay_Restart_Animation,
+) {
+	p := payload
+	t := a.duration > 0 ? clamp(a.elapsed / a.duration, 0, 1) : 1
+	for formula in Gp_Restart_Formula {
+		tokens := formula == .Source ? &p.source_tokens : &p.result_tokens
+		font := gp_formula_font_size(box, tokens.count)
+		for i in 0 ..< tokens.count {
+			r := gp_formula_tile_rect(box, tokens.count, i)
+			presence := gp_restart_presence(t, i, tokens.count, formula)
+			gp_draw_transient_token(v, tokens.items[i], r, font, presence, true)
+		}
+	}
+}
+
+// ---- Melt (rewind) ---------------------------------------------------------------
+
+GP_MELT_DRIPS :: 3
+
+// One frame of a melting tile, as plain rects (the renderer has no shaders).
+Gp_Melt_Shape :: struct {
+	body:         shared.Rect, // the tile fill, sagging onto its baseline
+	body_alpha:   f32,
+	glyph:        shared.Rect, // the rect the glyph is centred in
+	glyph_scale:  f32,
+	glyph_alpha:  f32,
+	puddle:       shared.Rect, // spreads beneath the tile, then evaporates
+	puddle_alpha: f32,
+	drips:        [GP_MELT_DRIPS]shared.Rect, // hang from the body's bottom
+	drip_alpha:   f32,
+}
+
+// Pure geometry: presence 1 is exactly the tile, presence 0 leaves nothing.
+// `seed` varies the drips per token; it never depends on position, so the melt
+// moves rigidly with the rewind jitter.
+gp_melt_shape :: proc(r: shared.Rect, presence: f32, seed: u32) -> (m: Gp_Melt_Shape) {
+	melt := 1 - clamp(presence, 0, 1)
+	bottom := r.y + r.h
+	cx := r.x + r.w / 2
+	liquid := math.sin(melt * math.PI) // 0 when solid or gone, 1 half-melted
+
+	// The body softens: it sags onto the baseline and spreads a little.
+	body_w := r.w * (1 + 0.12 * melt)
+	body_h := r.h * (1 - 0.75 * melt)
+	m.body = {cx - body_w / 2, bottom - body_h, body_w, body_h}
+	m.body_alpha = 1 - melt * melt
+
+	// The glyph sinks with it, shrinking and fading.
+	m.glyph = r
+	m.glyph.y += r.h * 0.38 * melt
+	m.glyph_scale = 1 - 0.3 * melt
+	m.glyph_alpha = 1 - melt
+
+	// A puddle spreads beneath the tile and evaporates as the melt completes.
+	puddle_w := r.w * (0.5 + 0.9 * melt)
+	puddle_h := 2 + 4 * melt
+	m.puddle = {cx - puddle_w / 2, bottom - puddle_h / 2, puddle_w, puddle_h}
+	m.puddle_alpha = 0.9 * liquid
+
+	// Drips run down from the body's bottom edge, each in its own lane, starting
+	// at slightly different moments.
+	m.drip_alpha = liquid
+	drip_w := max(2, r.w * 0.06)
+	for i in 0 ..< GP_MELT_DRIPS {
+		jitter := gp_melt_hash(seed, u32(i))
+		lane := (f32(i) + 0.25 + 0.5 * jitter) / GP_MELT_DRIPS
+		onset := 0.2 + 0.4 * gp_melt_hash(seed, u32(i) + 7)
+		grow := clamp(melt * 1.6 - onset, 0, 1)
+		m.drips[i] = {
+			r.x + lane * (r.w - drip_w),
+			m.body.y + m.body.h,
+			drip_w,
+			r.h * (0.25 + 0.3 * jitter) * grow,
+		}
+	}
+	return
+}
+
+// Deterministic 0..1 noise.
+gp_melt_hash :: proc(seed, salt: u32) -> f32 {
+	x := seed * 0x9E3779B1 + salt * 0x85EBCA6B
+	x ~= x >> 15
+	x *= 0x2C1B3C6D
+	x ~= x >> 12
+	return f32(x & 0xFFFF) / 0xFFFF
+}
+
+// Same token text and kind → same drips, wherever the tile is.
+gp_token_seed :: proc(token: Token) -> u32 {
+	tok := token
+	h := u32(2166136261) ~ u32(token.kind)
+	for c in transmute([]u8)label_str(&tok.text) {
+		h = (h ~ u32(c)) * 16777619
+	}
+	return h
+}
+
+gp_draw_melting_token :: proc(
+	v: ^Gp_View,
+	token: Token,
+	r: shared.Rect,
+	font_size: f32,
+	presence: f32,
+	draw_tile: bool,
+) {
+	m := gp_melt_shape(r, presence, gp_token_seed(token))
+	glyph, tile, has_tile := gp_token_colors(token.kind)
+
+	// The liquid takes the glyph's colour: amber constants, blue variables…
+	if m.puddle_alpha > 0 { gp_fill(v, m.puddle, gp_with_alpha(glyph, 0.55 * m.puddle_alpha)) }
+	for d in m.drips {
+		if d.h >= 0.5 { gp_fill(v, d, gp_with_alpha(glyph, 0.8 * m.drip_alpha)) }
+	}
+	if draw_tile && has_tile && m.body_alpha > 0 {
+		gp_fill(v, m.body, gp_with_alpha(tile, m.body_alpha))
+	}
+	if m.glyph_alpha > 0 {
+		alpha := u8(math.round(255 * m.glyph_alpha))
+		gp_draw_formula_token(v, token, m.glyph, font_size * m.glyph_scale, alpha, false)
+	}
+}
+
+gp_with_alpha :: proc(c: shared.Color, alpha: f32) -> shared.Color {
+	out := c
+	out[3] = u8(math.round(255 * clamp(alpha, 0, 1)))
+	return out
 }
 
 // ---- Rewind (undo) ---------------------------------------------------------------
@@ -630,7 +825,7 @@ gp_draw_swap_animation :: proc(
 	a_lo := payload.swap_start
 	op := a_lo + payload.swap_a_len
 	b_lo := op + 1
-	end := b_lo + payload.swap_b_len // exclusive
+	end := gp_swap_region_end(payload) // exclusive
 	cap := box.h * 0.28
 	if payload.shape == .Signed_Terms {
 		// Both signs belong to their terms. Move the two complete signed

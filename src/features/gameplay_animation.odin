@@ -87,6 +87,46 @@ Gameplay_Animation_Payload :: union {
 	Gameplay_Balance_Animation,
 	Gameplay_Scale_Animation,
 	Gameplay_Swap_Animation, // Commute: term A and term B orbit into each other's slot
+	Gameplay_Restart_Animation, // Restart: the formula melts back to the start
+}
+
+// Restart: the abandoned formula melts away and the start formula re-forms from
+// the puddles. Built as a forward timeline start → abandoned and played as a
+// rewind, so it shares the undo overlay and melt with no special cases.
+Gameplay_Restart_Animation :: struct {
+	source_tokens: Token_List, // the puzzle's start formula
+	result_tokens: Token_List, // the formula being abandoned
+}
+
+Gp_Restart_Formula :: enum {
+	Source,
+	Result,
+}
+
+// Presence (1 = solid … 0 = gone) of token `index` of `count` at forward time
+// t ∈ [0, 1]. The start formula melts during the first half and the abandoned one
+// forms during the second, each token slightly staggered across the formula.
+gp_restart_presence :: proc(t: f32, index, count: int, formula: Gp_Restart_Formula) -> f32 {
+	STAGGER :: f32(0.25)
+	phase := formula == .Source ? t / 0.5 : (t - 0.5) / 0.5
+	offset := count > 1 ? STAGGER * f32(index) / f32(count - 1) : 0
+	local := clamp((phase - offset) / (1 - STAGGER), 0, 1)
+	return formula == .Source ? 1 - local : local
+}
+
+GP_RESTART_DURATION :: f32(1.6)
+
+gameplay_restart_animation :: proc(start, abandoned: Equation) -> (a: Gameplay_Animation) {
+	a.source = start
+	a.result = abandoned
+	a.duration = GP_RESTART_DURATION
+	a.playback = .Rewind
+	label_set(&a.caption, "Back to the start")
+	a.payload = Gameplay_Restart_Animation {
+		source_tokens = tokenize(start),
+		result_tokens = tokenize(abandoned),
+	}
+	return
 }
 
 // Forward plays a move; Rewind plays the same move backwards on undo.
@@ -437,6 +477,14 @@ gameplay_prepare_scale_animation :: proc(
 gp_token_same :: proc(a, b: Token) -> bool {
 	x, y := a, b
 	return a.kind == b.kind && label_str(&x.text) == label_str(&y.text)
+}
+
+// One past the last source token the swap moves. Signed_Terms blocks carry
+// their own signs (swap_b_len includes B's sign), so there is no separate
+// operator between them; every other shape has one operator tile between A and B.
+gp_swap_region_end :: proc(p: Gameplay_Swap_Animation) -> int {
+	if p.shape == .Signed_Terms { return p.swap_start + p.swap_a_len + p.swap_b_len }
+	return p.swap_start + p.swap_a_len + 1 + p.swap_b_len
 }
 
 // True when a[a_at ..< a_at+n] and b[b_at ..< b_at+n] hold the same tokens.

@@ -103,6 +103,21 @@ Host_Begin_Clip_Proc :: proc "c" (user_data: rawptr, x, y, width, height: f32)
 
 Host_End_Clip_Proc :: proc "c" (user_data: rawptr)
 
+// ---- v3 optional extension: offscreen layer + melt effect ----
+// Returns 1 when drawing is now redirected into a cleared layer covering the
+// rect, 0 when unsupported (then end_layer must not be called).
+Host_Begin_Layer_Proc :: proc "c" (user_data: rawptr, x, y, width, height: f32) -> u32
+
+Host_End_Layer_Proc :: proc "c" (user_data: rawptr)
+
+// Composites the layer's rect through the melt effect. melt: 0 solid … 1 gone;
+// seed varies the drips; time in seconds; tile_height in pixels.
+Host_Draw_Melt_Proc :: proc "c" (
+	user_data: rawptr,
+	x, y, width, height: f32,
+	melt, seed, time, tile_height: f32,
+)
+
 Host_API :: struct {
 	abi_version:  u32,
 	struct_size:  u32,
@@ -117,6 +132,31 @@ Host_API :: struct {
 	draw_texture: Host_Draw_Texture_Proc,
 	begin_clip:   Host_Begin_Clip_Proc,
 	end_clip:     Host_End_Clip_Proc,
+
+	// Optional fields: append only, never reorder. A host built before a field
+	// existed reports a struct_size that does not cover it.
+	begin_layer:  Host_Begin_Layer_Proc,
+	end_layer:    Host_End_Layer_Proc,
+	draw_melt:    Host_Draw_Melt_Proc,
+}
+
+// Size of the v3 table before any optional field: the minimum a module accepts.
+HOST_API_V3_BASE_SIZE :: u32(offset_of(Host_API, begin_layer))
+
+host_api_is_compatible :: proc(host: ^Host_API) -> bool {
+	return(
+		host != nil &&
+		host.abi_version == ABI_VERSION &&
+		host.struct_size >= HOST_API_V3_BASE_SIZE \
+	)
+}
+
+// Every layer callback lies inside the host's struct_size and is set.
+host_api_has_layers :: proc(host: ^Host_API) -> bool {
+	if !host_api_is_compatible(host) { return false }
+	end := u32(offset_of(Host_API, draw_melt) + size_of(Host_Draw_Melt_Proc))
+	if host.struct_size < end { return false }
+	return host.begin_layer != nil && host.end_layer != nil && host.draw_melt != nil
 }
 
 // Module entry points. The host resolves the exported

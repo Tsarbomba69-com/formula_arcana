@@ -339,26 +339,22 @@ gp_draw_formula_token :: proc(
 	tok := token
 	text := label_str(&tok.text)
 	cx, cy := r.x + r.w / 2, r.y + r.h / 2
-	switch token.kind {
-	case .Constant:
-		color, fill := GP_AMBER, GP_TILE_CONST
-		color[3], fill[3] = alpha, alpha
-		if draw_tile { gp_fill(v, r, fill) }
-		gp_text(v, text, cx, cy, font_size, color, s.fonts.math, .Center)
-	case .Operator:
-		color, fill := GP_OP_TEXT, GP_TILE_OP
-		color[3], fill[3] = alpha, alpha
-		if draw_tile { gp_fill(v, r, fill) }
-		gp_text(v, text, cx, cy, font_size, color, s.fonts.math, .Center)
-	case .Variable:
-		color := GP_VAR
-		color[3] = alpha
-		gp_text(v, text, cx, cy, font_size, color, s.fonts.math_italic, .Center)
-	case .Paren:
-		color := GP_TEAL_SOFT
-		color[3] = alpha
-		gp_text(v, text, cx, cy, font_size, color, s.fonts.math, .Center)
+	color, fill, has_tile := gp_token_colors(token.kind)
+	color[3], fill[3] = alpha, alpha
+	if draw_tile && has_tile { gp_fill(v, r, fill) }
+	font := token.kind == .Variable ? s.fonts.math_italic : s.fonts.math
+	gp_text(v, text, cx, cy, font_size, color, font, .Center)
+}
+
+// Glyph colour and tile fill per token kind. Variables and parentheses have no tile.
+gp_token_colors :: proc(kind: Token_Kind) -> (glyph, tile: shared.Color, has_tile: bool) {
+	switch kind {
+	case .Constant: return GP_AMBER, GP_TILE_CONST, true
+	case .Operator: return GP_OP_TEXT, GP_TILE_OP, true
+	case .Variable: return GP_VAR, {}, false
+	case .Paren: return GP_TEAL_SOFT, {}, false
 	}
+	return GP_TEXT, {}, false
 }
 
 gp_draw_tiles :: proc(v: ^Gp_View) {

@@ -48,7 +48,7 @@ raylib_end_clip :: proc() {
 	}
 }
 
-// The ONLY file (with window.odin) that talks to raylib for drawing.
+// The ONLY file (with window.odin and raylib_layer.odin) that talks to raylib for drawing.
 raylib_renderer :: proc(tex_mgr: ^Texture_Manager, font_mgr: ^Font_Manager) -> shared.Renderer {
 	g_active_tex_mgr = tex_mgr
 	g_active_font_mgr = font_mgr
@@ -100,5 +100,8 @@ raylib_renderer :: proc(tex_mgr: ^Texture_Manager, font_mgr: ^Font_Manager) -> s
 		},
 		begin_clip = raylib_begin_clip,
 		end_clip = raylib_end_clip,
+		begin_layer = raylib_begin_layer, // raylib_layer.odin
+		end_layer = raylib_end_layer,
+		draw_melt = raylib_draw_melt,
 	}
 }

@@ -134,23 +134,52 @@ module_end_clip :: proc() {
 	g_host.end_clip(g_host.user_data)
 }
 
+module_begin_layer :: proc(area: shared.Rect) -> bool {
+	return g_host.begin_layer(g_host.user_data, area.x, area.y, area.w, area.h) != 0
+}
+
+module_end_layer :: proc() {
+	g_host.end_layer(g_host.user_data)
+}
+
+module_draw_melt :: proc(area: shared.Rect, params: shared.Melt_Params) {
+	g_host.draw_melt(
+		g_host.user_data,
+		area.x,
+		area.y,
+		area.w,
+		area.h,
+		params.melt,
+		params.seed,
+		params.time,
+		params.tile_h,
+	)
+}
+
 noop_begin :: proc() {  }
 noop_end :: proc() {  }
 noop_clear :: proc(color: shared.Color) {  }
 
-module_renderer :: proc() -> shared.Renderer {
-	return {
-		begin_frame = noop_begin,
-		end_frame = noop_end,
-		clear = noop_clear,
+module_renderer :: proc() -> (r: shared.Renderer) {
+	r = {
+		begin_frame  = noop_begin,
+		end_frame    = noop_end,
+		clear        = noop_clear,
 		measure_text = module_measure_text,
-		draw_text = module_draw_text,
-		fill_rect = module_fill_rect,
+		draw_text    = module_draw_text,
+		fill_rect    = module_fill_rect,
 		outline_rect = module_outline_rect,
 		draw_texture = module_draw_texture,
-		begin_clip = module_begin_clip,
-		end_clip = module_end_clip,
+		begin_clip   = module_begin_clip,
+		end_clip     = module_end_clip,
 	}
+	// Optional v3 effects: an older host leaves them nil and features fall back.
+	if hot_reload.host_api_has_layers(g_host) {
+		r.begin_layer = module_begin_layer
+		r.end_layer = module_end_layer
+		r.draw_melt = module_draw_melt
+	}
+	return
 }
 
 @(private)
@@ -160,9 +189,7 @@ game_initialize :: proc "c" (
 	snapshot: hot_reload.Byte_Buffer,
 ) -> rawptr {
 	context = module_context()
-	if host == nil ||
-	   host.abi_version != hot_reload.ABI_VERSION ||
-	   host.struct_size < size_of(hot_reload.Host_API) { return nil }
+	if !hot_reload.host_api_is_compatible(host) { return nil }
 	g_host = host
 	state := new(Game_State)
 	state.ctx = {

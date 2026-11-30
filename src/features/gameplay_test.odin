@@ -11,14 +11,26 @@ import "core:testing"
 // ============================================================================
 
 Gameplay_Test_Capture :: struct {
-	text:  [512]string,
-	count: int,
+	text:          [512]string,
+	count:         int,
 	// Owned copies of every captured string. The screen formats many labels
 	// ("ROUND 07 / 10", "STEP 00", ...) into short-lived stack buffers and hands
 	// the renderer a slice of that buffer. Keeping only the slice would leave it
 	// pointing at memory that is overwritten or dead by the time the test reads it.
-	bytes: [32768]u8,
-	used:  int,
+	bytes:         [32768]u8,
+	used:          int,
+	// Offscreen-layer calls (only when the test renderer offers layers).
+	layers_begun:  int,
+	layers_ended:  int,
+	melts:         [64]Gameplay_Test_Melt,
+	melt_count:    int,
+	refuse_layers: bool, // begin_layer reports "unsupported"
+}
+
+Gameplay_Test_Melt :: struct {
+	area:   shared.Rect,
+	params: shared.Melt_Params,
+	layer:  shared.Rect, // area of the layer drawn just before
 }
 
 @(private = "file")
@@ -1253,4 +1265,377 @@ given_each_commute_shape_when_the_swap_is_prepared_then_blocks_and_shape_match :
 		testing.expect_value(t, anim.swap_a_len, c.a_len)
 		testing.expect_value(t, anim.swap_b_len, c.b_len)
 	}
+}
+
+@(test)
+given_signed_terms_next_to_equals_when_swapped_then_the_equals_stays_outside_the_moving_region :: proc(
+	t: ^testing.T,
+) {
+	// source tokens: 3 x − 12 + 8 = 2 x + 17   ("=" is token 6)
+	source, _ := parse_equation("3x − 12 + 8 = 2x + 17")
+	result, _ := parse_equation("3x + 8 − 12 = 2x + 17")
+	anim, _, ok := gameplay_prepare_swap_animation(source, result, {})
+	testing.expect(t, ok, "the signed terms should swap")
+	testing.expect_value(t, anim.shape, Swap_Shape.Signed_Terms)
+	testing.expect_value(t, anim.swap_start, 2) // "− 12" and "+ 8" move: tokens 2 ..< 6
+	testing.expect_value(t, gp_swap_region_end(anim), 6)
+}
+
+// ============================================================================
+// Feature: tokens melt while time rewinds
+//   Rule: forward playback fades tokens in and out; a rewind melts them.
+//         One shape, driven by presence (1 = solid tile, 0 = gone), covers both
+//         directions: falling presence melts into a puddle that evaporates,
+//         rising presence re-forms the tile out of the puddle.
+// ============================================================================
+
+@(private = "file")
+GP_TEST_TILE :: shared.Rect{100, 40, 48, 60}
+
+@(test)
+given_each_playback_when_choosing_how_tokens_come_and_go_then_forward_fades_and_rewind_melts :: proc(
+	t: ^testing.T,
+) {
+	testing.expect_value(t, gp_transient_style(.Forward), Gp_Transient_Style.Fade)
+	testing.expect_value(t, gp_transient_style(.Rewind), Gp_Transient_Style.Melt)
+}
+
+@(test)
+given_a_solid_token_when_shaped_then_it_is_exactly_its_tile_and_nothing_drips :: proc(
+	t: ^testing.T,
+) {
+	m := gp_melt_shape(GP_TEST_TILE, 1, 7)
+
+	testing.expect_value(t, m.body, GP_TEST_TILE)
+	testing.expect_value(t, m.glyph, GP_TEST_TILE)
+	testing.expect_value(t, m.body_alpha, f32(1))
+	testing.expect_value(t, m.glyph_alpha, f32(1))
+	testing.expect_value(t, m.glyph_scale, f32(1))
+	testing.expect_value(t, m.puddle_alpha, f32(0))
+	testing.expect_value(t, m.drip_alpha, f32(0))
+}
+
+@(test)
+given_a_fully_melted_token_when_shaped_then_nothing_is_left_visible :: proc(t: ^testing.T) {
+	m := gp_melt_shape(GP_TEST_TILE, 0, 7)
+
+	testing.expect_value(t, m.body_alpha, f32(0))
+	testing.expect_value(t, m.glyph_alpha, f32(0))
+	testing.expect(t, m.puddle_alpha < 0.001, "the puddle has evaporated")
+	testing.expect(t, m.drip_alpha < 0.001, "the drips have evaporated")
+}
+
+@(test)
+given_presence_falling_when_shaped_then_the_token_sags_sinks_and_spreads_on_its_baseline :: proc(
+	t: ^testing.T,
+) {
+	STEPS :: 40
+	bottom := GP_TEST_TILE.y + GP_TEST_TILE.h
+	prev := gp_melt_shape(GP_TEST_TILE, 1, 7)
+	for i in 1 ..= STEPS {
+		presence := 1 - f32(i) / STEPS
+		m := gp_melt_shape(GP_TEST_TILE, presence, 7)
+
+		testing.expectf(t, m.body.h <= prev.body.h, "p=%v: the body sags", presence)
+		testing.expectf(
+			t,
+			abs(m.body.y + m.body.h - bottom) < 0.001,
+			"p=%v: the body rests on the baseline",
+			presence,
+		)
+		testing.expectf(t, m.glyph.y >= prev.glyph.y, "p=%v: the glyph sinks", presence)
+		testing.expectf(t, m.glyph_scale <= prev.glyph_scale, "p=%v: the glyph shrinks", presence)
+		testing.expectf(t, m.glyph_alpha <= prev.glyph_alpha, "p=%v: the glyph fades", presence)
+		testing.expectf(t, m.puddle.w >= prev.puddle.w, "p=%v: the puddle spreads", presence)
+		testing.expectf(
+			t,
+			abs((m.puddle.x + m.puddle.w / 2) - (GP_TEST_TILE.x + GP_TEST_TILE.w / 2)) < 0.001,
+			"p=%v: the puddle is centred",
+			presence,
+		)
+		prev = m
+	}
+}
+
+@(test)
+given_a_melting_token_when_shaped_then_its_drips_run_down_from_the_body_inside_its_column :: proc(
+	t: ^testing.T,
+) {
+	for i in 1 ..< 20 {
+		presence := f32(i) / 20
+		for seed in u32(0) ..< 16 {
+			m := gp_melt_shape(GP_TEST_TILE, presence, seed)
+			for d in m.drips {
+				if d.h <= 0 { continue }
+				testing.expectf(
+					t,
+					d.x >= GP_TEST_TILE.x && d.x + d.w <= GP_TEST_TILE.x + GP_TEST_TILE.w,
+					"p=%v seed=%d: drip leaves its column",
+					presence,
+					seed,
+				)
+				testing.expectf(
+					t,
+					abs(d.y - (m.body.y + m.body.h)) < 0.001,
+					"p=%v seed=%d: drip starts at the body's bottom",
+					presence,
+					seed,
+				)
+			}
+		}
+	}
+}
+
+@(test)
+given_the_formula_box_jitters_when_shaped_then_the_melt_moves_with_it_unchanged :: proc(
+	t: ^testing.T,
+) {
+	DX :: f32(1.6)
+	shifted := GP_TEST_TILE
+	shifted.x += DX
+	for i in 0 ..= 10 {
+		presence := f32(i) / 10
+		a := gp_melt_shape(GP_TEST_TILE, presence, 3)
+		b := gp_melt_shape(shifted, presence, 3)
+		testing.expectf(t, abs(b.body.x - a.body.x - DX) < 0.001, "p=%v: body", presence)
+		testing.expectf(t, abs(b.puddle.x - a.puddle.x - DX) < 0.001, "p=%v: puddle", presence)
+		for k in 0 ..< len(a.drips) {
+			testing.expectf(
+				t,
+				abs(b.drips[k].x - a.drips[k].x - DX) < 0.001,
+				"p=%v: drip %d",
+				presence,
+				k,
+			)
+		}
+	}
+}
+
+@(test)
+given_a_rewind_mid_melt_on_screen_when_drawn_then_the_formula_still_draws_its_tokens :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_divide(t, &ctx)
+	_ = gp_key(&state, .Undo)
+	gp_tick(&state, GP_SCALE_DURATION / GP_REWIND_RATE * 0.5)
+
+	capture: Gameplay_Test_Capture
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect(t, gp_has(&capture, "x"), "the variable is on screen")
+	testing.expect(
+		t,
+		gp_has(&capture, "« REWINDING · DIVIDE BY 3"),
+		"the rewind banner is on screen",
+	)
+}
+
+// ============================================================================
+// Feature: restart melts the formula back to the start
+//   Rule: the current formula melts away and the start formula re-forms from
+//         the puddles, under the rewind overlay. Nothing to restart, no animation.
+// ============================================================================
+
+@(test)
+given_moves_were_applied_when_restart_is_clicked_then_the_formula_melts_back_to_the_start :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	gp_reach_reference_state(&state) // Distribute 3 → Combine constants
+	gp_tick(&state, 10)
+
+	_ = gp_click(&state, state.restart_node)
+
+	gp_current_is(t, &state, START)
+	testing.expect_value(t, state.elapsed, f32(0))
+	a := state.formula_animation
+	_, is_restart := a.payload.(Gameplay_Restart_Animation)
+	testing.expect(t, is_restart, "restart plays the melt-back animation")
+	testing.expect_value(t, a.playback, Gameplay_Playback.Rewind)
+	testing.expect_value(t, a.duration, GP_RESTART_DURATION)
+	caption := a.caption
+	testing.expect_value(t, label_str(&caption), "Back to the start")
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(a.source, buf[:]), START)
+	testing.expect_value(t, format_equation(a.result, buf[:]), REFERENCE)
+}
+
+@(test)
+given_nothing_was_applied_when_restart_is_clicked_then_no_animation_starts :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+
+	_ = gp_click(&state, state.restart_node)
+
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+	gp_current_is(t, &state, START)
+}
+
+@(test)
+given_a_restart_melt_when_it_plays_then_it_shows_the_banner_and_ends_on_time :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	gp_reach_reference_state(&state)
+	gp_tick(&state, 10)
+	_ = gp_click(&state, state.restart_node)
+	rewind_seconds := GP_RESTART_DURATION / GP_REWIND_RATE
+
+	gp_tick(&state, rewind_seconds * 0.5)
+	capture: Gameplay_Test_Capture
+	gp_draw(&state, ctx, &capture)
+	testing.expect(t, gp_has(&capture, "« REWINDING · BACK TO THE START"), "restart banner")
+
+	gp_tick(&state, rewind_seconds * 0.6)
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+}
+
+@(test)
+given_the_restart_timeline_when_sampled_then_one_formula_melts_before_the_other_forms :: proc(
+	t: ^testing.T,
+) {
+	COUNT :: 9
+	for i in 0 ..< COUNT {
+		testing.expect_value(t, gp_restart_presence(0, i, COUNT, .Source), f32(1))
+		testing.expect_value(t, gp_restart_presence(0, i, COUNT, .Result), f32(0))
+		testing.expect_value(t, gp_restart_presence(1, i, COUNT, .Source), f32(0))
+		testing.expect_value(t, gp_restart_presence(1, i, COUNT, .Result), f32(1))
+
+		prev_source, prev_result := f32(1), f32(0)
+		for step in 1 ..= 50 {
+			time := f32(step) / 50
+			source := gp_restart_presence(time, i, COUNT, .Source)
+			result := gp_restart_presence(time, i, COUNT, .Result)
+			testing.expectf(t, source <= prev_source, "t=%v i=%d: source only melts", time, i)
+			testing.expectf(t, result >= prev_result, "t=%v i=%d: result only forms", time, i)
+			prev_source, prev_result = source, result
+		}
+	}
+}
+
+// ============================================================================
+// Feature: shader melt with the rect melt as fallback
+//   Rule: while rewinding, each melting token is drawn alone into an offscreen
+//         layer and composited through the melt effect. When the renderer has
+//         no layers, or refuses one, the rect melt draws instead.
+// ============================================================================
+
+@(private = "file")
+gp_layer_begin :: proc(area: shared.Rect) -> bool {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c == nil || c.refuse_layers { return false }
+	c.layers_begun += 1
+	if c.melt_count < len(c.melts) { c.melts[c.melt_count].layer = area }
+	return true
+}
+
+@(private = "file")
+gp_layer_end :: proc() {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c != nil { c.layers_ended += 1 }
+}
+
+@(private = "file")
+gp_layer_melt :: proc(area: shared.Rect, params: shared.Melt_Params) {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c == nil || c.melt_count >= len(c.melts) { return }
+	c.melts[c.melt_count].area = area
+	c.melts[c.melt_count].params = params
+	c.melt_count += 1
+}
+
+@(private = "file")
+gp_layer_context :: proc() -> Context {
+	ctx := gp_context()
+	ctx.renderer.begin_layer = gp_layer_begin
+	ctx.renderer.end_layer = gp_layer_end
+	ctx.renderer.draw_melt = gp_layer_melt
+	return ctx
+}
+
+// Divide by 3 → undo, drawn at 40% of the rewind: the move's own timeline is at
+// 60%, where the 3 is part-way through cancelling (tokens mid-melt).
+@(private = "file")
+gp_draw_mid_rewind :: proc(t: ^testing.T, ctx: ^Context, capture: ^Gameplay_Test_Capture) {
+	state := gp_open_divide(t, ctx)
+	_ = gp_key(&state, .Undo)
+	gp_tick(&state, GP_SCALE_DURATION / GP_REWIND_RATE * 0.4)
+	gp_draw(&state, ctx^, capture)
+}
+
+@(test)
+given_a_renderer_with_layers_when_a_rewind_melts_tokens_then_each_goes_through_the_melt_effect :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_layer_context()
+	capture: Gameplay_Test_Capture
+	gp_draw_mid_rewind(t, &ctx, &capture)
+
+	testing.expect(t, capture.melt_count > 0, "melting tokens use the shader")
+	testing.expect_value(t, capture.layers_ended, capture.layers_begun)
+	testing.expect_value(t, capture.layers_begun, capture.melt_count)
+	for m in capture.melts[:capture.melt_count] {
+		testing.expect_value(t, m.area, m.layer) // composite exactly the layer drawn
+		testing.expectf(
+			t,
+			m.params.melt > 0 && m.params.melt < 1,
+			"mid-melt, got %v",
+			m.params.melt,
+		)
+		testing.expect(t, m.params.tile_h > 0, "the shader knows the tile height")
+	}
+	testing.expect(t, gp_has(&capture, "« REWINDING · DIVIDE BY 3"), "the overlay still draws")
+}
+
+@(test)
+given_a_renderer_that_refuses_layers_when_a_rewind_melts_tokens_then_the_rect_melt_draws_them :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_layer_context()
+	capture: Gameplay_Test_Capture
+	capture.refuse_layers = true
+	gp_draw_mid_rewind(t, &ctx, &capture)
+
+	testing.expect_value(t, capture.melt_count, 0)
+	testing.expect_value(t, capture.layers_ended, 0)
+	testing.expect(t, gp_has(&capture, "x"), "tokens still draw through the fallback")
+}
+
+@(test)
+given_a_forward_move_when_drawn_with_layers_then_no_melt_effect_is_used :: proc(t: ^testing.T) {
+	ctx := gp_layer_context()
+	puzzle := gp_puzzle()
+	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	state := init_gameplay(&ctx, puzzle, gp_run())
+	_ = gp_click(&state, state.tile_nodes[0])
+	_ = gp_key(&state, .Confirm)
+	gp_tick(&state, GP_SCALE_DURATION * 0.7)
+
+	capture: Gameplay_Test_Capture
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect_value(t, capture.layers_begun, 0)
+	testing.expect_value(t, capture.melt_count, 0)
+}
+
+@(test)
+given_a_token_tile_when_its_melt_area_is_computed_then_it_covers_the_tile_and_room_to_drip :: proc(
+	t: ^testing.T,
+) {
+	area := gp_melt_area(GP_TEST_TILE)
+
+	testing.expect(
+		t,
+		area.x <= GP_TEST_TILE.x && area.x + area.w >= GP_TEST_TILE.x + GP_TEST_TILE.w,
+		"covers the tile's width",
+	)
+	testing.expect_value(t, area.y, GP_TEST_TILE.y)
+	testing.expect(
+		t,
+		area.y + area.h >= GP_TEST_TILE.y + GP_TEST_TILE.h * 1.8,
+		"leaves room below to drip",
+	)
 }

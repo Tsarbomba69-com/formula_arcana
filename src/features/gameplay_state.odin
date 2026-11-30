@@ -271,11 +271,18 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
 	}
 }
 
-// Back to the puzzle's first formula with a fresh clock.
+// Back to the puzzle's first formula with a fresh clock. When there was progress
+// to throw away, the abandoned formula melts back into the start formula.
 gameplay_restart :: proc(s: ^Gameplay_State) {
+	w := &s.workspace
+	abandoned := workspace_current(w)
+	had_moves := w.entry_count > 1
 	s.formula_animation = {}
-	workspace_restart(&s.workspace)
+	workspace_restart(w)
 	s.elapsed = 0
+	if had_moves {
+		s.formula_animation = gameplay_restart_animation(workspace_current(w), abandoned)
+	}
 	gameplay_rebuild(s)
 }
 
