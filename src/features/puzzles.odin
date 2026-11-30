@@ -4,19 +4,17 @@ import "../core"
 
 // Puzzle catalog and the HUD run info derived from campaign progress.
 
-// Puzzle contains the goal and transformations permitted for one proof task.
+// One puzzle: where the formula starts, the goal it must reach, and its screen copy.
 Puzzle :: struct {
-	title, goal:          string,
-	rating:               int,
-	available_transforms: [2]string,
-	transform_count:      int,
-	// Transformation screen
-	brief:                string, // "Preserve equivalence. …"
-	category:             string, // "ALGEBRA"
-	start:                string, // "3(x − 4) + 8 = 2x + 17"   (goal = "x = 21")
-	objective:            string, // "ISOLATE THE UNKNOWN"
-	rule:                 string, // "One variable. One value. No extra terms."
-	completion_rule:      string, // text under "COMPLETION RULE" (cut off in the screenshot)
+	title, goal:     string,
+	rating:          int,
+	// Transformation screen copy
+	brief:           string, // "Preserve equivalence. …"
+	category:        string, // "ALGEBRA"
+	start:           string, // "3(x − 4) + 8 = 2x + 17"   (goal = "x = 21")
+	objective:       string, // "ISOLATE THE UNKNOWN"
+	rule:            string, // "One variable. One value. No extra terms."
+	completion_rule: string, // text under "COMPLETION RULE" (cut off in the screenshot)
 }
 
 PUZZLES: [20]Puzzle = {
@@ -55,125 +53,23 @@ PUZZLES: [20]Puzzle = {
 		rule            = "One variable. One value. No extra terms.",
 		completion_rule = "x alone on the left, equal to a number.",
 	},
-	{
-		title = "MULTIPLICATIVE IDENTITY",
-		goal = "x * 1 = x",
-		rating = 1,
-		available_transforms = {"Multiplicative identity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DISTRIBUTIVE PROPERTY",
-		goal = "A(B + C) = AB + AC",
-		rating = 1,
-		available_transforms = {"Distributivity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "COMMUTATIVE (ADD)",
-		goal = "A + B = B + A",
-		rating = 3,
-		available_transforms = {"Commutativity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "POWER OF IDENTITY",
-		goal = "1^x = 1",
-		rating = 2,
-		available_transforms = {"Exponent identity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "ZERO POWER",
-		goal = "x^0 = 1",
-		rating = 1,
-		available_transforms = {"Zero exponent", ""},
-		transform_count = 1,
-	},
-	{
-		title = "LOG OF BASE",
-		goal = "log_a(a) = 1",
-		rating = 3,
-		available_transforms = {"Logarithm identity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "NEGATIVE POWER",
-		goal = "x^-1 = 1/x",
-		rating = 1,
-		available_transforms = {"Negative exponent", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DOUBLE NEGATION",
-		goal = "-(-x) = x",
-		rating = 1,
-		available_transforms = {"Double negation", ""},
-		transform_count = 1,
-	},
-	{
-		title = "IMPLICATION RULE",
-		goal = "A -> B = !A or B",
-		rating = 1,
-		available_transforms = {"Implication", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DE MORGAN'S LAW",
-		goal = "!(A and B) = !A or !B",
-		rating = 1,
-		available_transforms = {"De Morgan", ""},
-		transform_count = 1,
-	},
-	{
-		title = "NEGATIVE NEGATION",
-		goal = "-x - (-x) = 0",
-		rating = 1,
-		available_transforms = {"Additive inverse", ""},
-		transform_count = 1,
-	},
-	{
-		title = "IMPLICATION RULE",
-		goal = "A(B + C) = AB + AC",
-		rating = 1,
-		available_transforms = {"Distributivity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "IMPLICATION RULE",
-		goal = "A(B + C) = AB + AC",
-		rating = 1,
-		available_transforms = {"Distributivity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DE MORGAN'S LAW",
-		goal = "A + B = B + A",
-		rating = 1,
-		available_transforms = {"Commutativity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DE MORGAN'S LAW",
-		goal = "A + B = B + A",
-		rating = 1,
-		available_transforms = {"Commutativity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DE MORGAN'S LAW",
-		goal = "2^0 = 1",
-		rating = 1,
-		available_transforms = {"Zero exponent", ""},
-		transform_count = 1,
-	},
-	{
-		title = "DE MORGAN'S LAW",
-		goal = "x^2 = 1",
-		rating = 1,
-		available_transforms = {"Exponent rules", ""},
-		transform_count = 1,
-	},
+	{title = "MULTIPLICATIVE IDENTITY", goal = "x * 1 = x", rating = 1},
+	{title = "DISTRIBUTIVE PROPERTY", goal = "A(B + C) = AB + AC", rating = 1},
+	{title = "COMMUTATIVE (ADD)", goal = "A + B = B + A", rating = 3},
+	{title = "POWER OF IDENTITY", goal = "1^x = 1", rating = 2},
+	{title = "ZERO POWER", goal = "x^0 = 1", rating = 1},
+	{title = "LOG OF BASE", goal = "log_a(a) = 1", rating = 3},
+	{title = "NEGATIVE POWER", goal = "x^-1 = 1/x", rating = 1},
+	{title = "DOUBLE NEGATION", goal = "-(-x) = x", rating = 1},
+	{title = "IMPLICATION RULE", goal = "A -> B = !A or B", rating = 1},
+	{title = "DE MORGAN'S LAW", goal = "!(A and B) = !A or !B", rating = 1},
+	{title = "NEGATIVE NEGATION", goal = "-x - (-x) = 0", rating = 1},
+	{title = "IMPLICATION RULE", goal = "A(B + C) = AB + AC", rating = 1},
+	{title = "IMPLICATION RULE", goal = "A(B + C) = AB + AC", rating = 1},
+	{title = "DE MORGAN'S LAW", goal = "A + B = B + A", rating = 1},
+	{title = "DE MORGAN'S LAW", goal = "A + B = B + A", rating = 1},
+	{title = "DE MORGAN'S LAW", goal = "2^0 = 1", rating = 1},
+	{title = "DE MORGAN'S LAW", goal = "x^2 = 1", rating = 1},
 }
 
 FIRST_PUZZLE: Puzzle = PUZZLES[0]
