@@ -282,7 +282,7 @@ gp_balance_landing :: proc(
 	if side == .Right { r_lo, r_hi = res_eq + 1, res.count - 1 }
 	lo, hi := -1, -1
 	for j in r_lo ..= r_hi {
-		if j < 0 || j >= res.count || p.result_matched[j] { continue }
+		if j < 0 || j >= res.count || p.alignment.result_matched[j] { continue }
 		if lo < 0 { lo = j }
 		hi = j
 	}
@@ -323,7 +323,7 @@ gp_draw_balance_animation :: proc(
 			gp_draw_transient_token(v, token, from, src_font, 1 - impact, true)
 			continue
 		}
-		dest := p.source_to_result[i]
+		dest := p.alignment.source_to_result[i]
 		if dest < 0 {
 			gp_draw_transient_token(v, token, from, src_font, 1 - reflow, true)
 			continue
@@ -332,7 +332,7 @@ gp_draw_balance_animation :: proc(
 		gp_draw_reflow_token(v, token, from, to, src_font, res_font, reflow)
 	}
 	for j in 0 ..< res.count {
-		if p.result_matched[j] || reflow <= 0 { continue }
+		if p.alignment.result_matched[j] || reflow <= 0 { continue }
 		r := gp_formula_tile_rect(box, res.count, j)
 		gp_draw_transient_token(v, res.items[j], r, res_font, reflow, true)
 		gp_outline(
@@ -484,7 +484,7 @@ gp_draw_scale_animation :: proc(
 			gp_draw_transient_token(v, token, from, src_font, 1 - impact, true)
 			continue
 		}
-		dest := p.source_to_result[i]
+		dest := p.alignment.source_to_result[i]
 		if dest < 0 {
 			gp_draw_transient_token(v, token, from, src_font, 1 - max(impact, reflow), true)
 			continue
@@ -632,7 +632,7 @@ gp_draw_swap_animation :: proc(
 	b_lo := op + 1
 	end := b_lo + payload.swap_b_len // exclusive
 	cap := box.h * 0.28
-	if payload.swap_signed_terms {
+	if payload.shape == .Signed_Terms {
 		// Both signs belong to their terms. Move the two complete signed
 		// blocks, rather than treating either sign as an operator tile.
 		for i in 0 ..< count {
@@ -674,7 +674,7 @@ gp_draw_swap_animation :: proc(
 		gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 		return
 	}
-	if payload.swap_minus_with_b {
+	if payload.shape == .Minus_Follows_B {
 		// `A − B` becomes `−B + A`: the minus is B's sign, so it travels with
 		// B to the front. A new plus fades in between the terms, and the rest
 		// of the formula reflows to make room for the extra token.
@@ -754,7 +754,7 @@ gp_draw_swap_animation :: proc(
 		gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 		return
 	}
-	if payload.swap_signed {
+	if payload.shape == .Minus_Leads_A {
 		// The leading sign travels with term A and lands in the new operator
 		// slot. Reflow the rest of the formula at the same time, so the right
 		// side slides into the space freed by the removed plus token.

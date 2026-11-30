@@ -129,17 +129,7 @@ init_gameplay :: proc(ctx: ^Context, puzzle: Puzzle, run: Run_Info) -> (state: G
 update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Navigation {
 	for event in events {
 		#partial switch input in event {
-		case shared.Tick_Input: if !s.paused {
-					dt := max(input.dt, 0)
-					if !workspace_solved(&s.workspace) { s.elapsed += dt }
-					if s.formula_animation.duration > 0 {
-						s.formula_animation.elapsed +=
-							dt * gameplay_playback_rate(s.formula_animation.playback)
-						if s.formula_animation.elapsed >= s.formula_animation.duration {
-							s.formula_animation = {}
-						}
-					}
-				}
+		case shared.Tick_Input: if !s.paused { gameplay_tick(s, max(input.dt, 0)) }
 		case shared.Key_Input: switch input.key {
 				case .Back: return core.Go_Level_Select{difficulty = .Normal}
 				case .Pause: s.paused = !s.paused
@@ -155,58 +145,89 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 				}
 		case shared.Mouse_Input:
 			position := input.position / max(s.viewport.scale, 0.001)
-			if input.wheel != 0 {
-				if shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-					previous_scroll := s.moves_scroll_y
-					s.moves_scroll_y = clamp(
-						s.moves_scroll_y - input.wheel * GP_SCROLL_STEP,
-						0,
-						gp_moves_scroll_max(s),
-					)
-					delta := s.moves_scroll_y - previous_scroll
-					core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], delta)
-				} else if shared.contains_point(gp_history_view_rect(s.origin_x), position) {
-					s.history_scroll_y = clamp(
-						s.history_scroll_y - input.wheel * GP_SCROLL_STEP,
-						0,
-						gp_history_scroll_max(s),
-					)
-				}
-			}
-			scrollbar_active := false
-			if input.pressed {
-				scrollbar_active = gp_begin_scrollbar_drag(s, position)
-			}
-			if s.scroll_drag != .None && input.down {
-				gp_update_scrollbar_drag(s, position.y)
-				scrollbar_active = true
-			}
-			if input.released && s.scroll_drag != .None {
-				s.scroll_drag = .None
-				scrollbar_active = true
-			}
-			if scrollbar_active {
+			if input.wheel != 0 { gp_handle_wheel(s, position, input.wheel) }
+			if gp_handle_scrollbar(s, input, position) {
 				s.ix.hover = nil
 				s.ix.pressed = nil
 				continue
 			}
-			hit, over := core.ui_button_at(&s.tree, position)
-			if over &&
-			   gp_is_move_node(s, hit) &&
-			   !shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-				over = false
-			}
-			if over { s.ix.hover = hit } else { s.ix.hover = nil }
-			if input.pressed && over { s.ix.pressed = hit; s.ix.focus = hit }
-			if input.released {
-				if pressed, ok := s.ix.pressed.?; ok {
-					s.ix.pressed = nil
-					if over && hit == pressed { gameplay_activate(s, hit) }
-				}
-			}
+			gp_handle_buttons(s, input, position)
 		}
 	}
 	return nil
+}
+
+// Advances the puzzle clock (frozen once solved) and the formula animation.
+gameplay_tick :: proc(s: ^Gameplay_State, dt: f32) {
+	if !workspace_solved(&s.workspace) { s.elapsed += dt }
+	if s.formula_animation.duration > 0 {
+		s.formula_animation.elapsed += dt * gameplay_playback_rate(s.formula_animation.playback)
+		if s.formula_animation.elapsed >= s.formula_animation.duration {
+			s.formula_animation = {}
+		}
+	}
+}
+
+// Scrolls whichever panel (moves or history) is under the cursor.
+gp_handle_wheel :: proc(s: ^Gameplay_State, position: shared.Vec2, wheel: f32) {
+	if shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
+		previous_scroll := s.moves_scroll_y
+		s.moves_scroll_y = clamp(
+			s.moves_scroll_y - wheel * GP_SCROLL_STEP,
+			0,
+			gp_moves_scroll_max(s),
+		)
+		delta := s.moves_scroll_y - previous_scroll
+		core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], delta)
+	} else if shared.contains_point(gp_history_view_rect(s.origin_x), position) {
+		s.history_scroll_y = clamp(
+			s.history_scroll_y - wheel * GP_SCROLL_STEP,
+			0,
+			gp_history_scroll_max(s),
+		)
+	}
+}
+
+// Starts, continues, or ends a scrollbar drag. True when the scrollbar owns
+// this mouse event, so buttons underneath must ignore it.
+gp_handle_scrollbar :: proc(
+	s: ^Gameplay_State,
+	input: shared.Mouse_Input,
+	position: shared.Vec2,
+) -> (
+	consumed: bool,
+) {
+	if input.pressed {
+		consumed = gp_begin_scrollbar_drag(s, position)
+	}
+	if s.scroll_drag != .None && input.down {
+		gp_update_scrollbar_drag(s, position.y)
+		consumed = true
+	}
+	if input.released && s.scroll_drag != .None {
+		s.scroll_drag = .None
+		consumed = true
+	}
+	return
+}
+
+// Hover / press / release on UI buttons; a press and release on the same
+// button activates it. Move cards scrolled out of their panel are not hit.
+gp_handle_buttons :: proc(s: ^Gameplay_State, input: shared.Mouse_Input, position: shared.Vec2) {
+	hit, over := core.ui_button_at(&s.tree, position)
+	if over &&
+	   gp_is_move_node(s, hit) &&
+	   !shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
+		over = false
+	}
+	if over { s.ix.hover = hit } else { s.ix.hover = nil }
+	if input.pressed && over { s.ix.pressed = hit; s.ix.focus = hit }
+	if input.released {
+		if pressed, ok := s.ix.pressed.?; ok {
+			s.ix.pressed = nil
+			if over && hit == pressed { gameplay_activate(s, hit) }
+		}
+	}
 }
 
 gameplay_rebuild :: proc(s: ^Gameplay_State) {
@@ -245,11 +266,17 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
 	switch node {
 	case s.apply_node: _ = gameplay_apply_selected(s)
 	case s.undo_node: _ = gameplay_undo(s)
-	case s.restart_node:
-		s.formula_animation = {}
-		workspace_restart(&s.workspace); s.elapsed = 0; gameplay_rebuild(s)
+	case s.restart_node: gameplay_restart(s)
 	case s.pause_node: s.paused = true
 	}
+}
+
+// Back to the puzzle's first formula with a fresh clock.
+gameplay_restart :: proc(s: ^Gameplay_State) {
+	s.formula_animation = {}
+	workspace_restart(&s.workspace)
+	s.elapsed = 0
+	gameplay_rebuild(s)
 }
 
 gameplay_apply_selected :: proc(s: ^Gameplay_State) -> bool {

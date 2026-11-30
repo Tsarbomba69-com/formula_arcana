@@ -960,16 +960,17 @@ given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_can
 	result, ok := apply_move(source, move)
 	testing.expect(t, ok, "Add 12 should apply")
 
-	anim: Gameplay_Balance_Animation
-	testing.expect(t, gameplay_prepare_balance_animation(&anim, source, result, move))
+	anim, duration, prepared := gameplay_prepare_balance_animation(source, result, move)
+	testing.expect(t, prepared, "the balance animation should be prepared")
+	testing.expect_value(t, duration, GP_BALANCE_DURATION)
 	testing.expect(t, anim.cancels, "the −12 should cancel")
 	// source tokens: − 12 + 3 x + 8 = 2 x + 17
 	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "the sign and 12 annihilate")
 	testing.expect(t, !anim.cancelled[2], "the plus before 3x is not part of the cancelled term")
 	testing.expect_value(t, anim.merge_lo, 11)
 	testing.expect_value(t, anim.merge_hi, 11)
-	testing.expect(t, anim.source_to_result[3] >= 0, "3 glides to its new slot")
-	testing.expect_value(t, anim.source_to_result[11], -1) // 17 fades as 29 appears
+	testing.expect(t, anim.alignment.source_to_result[3] >= 0, "3 glides to its new slot")
+	testing.expect_value(t, anim.alignment.source_to_result[11], -1) // 17 fades as 29 appears
 }
 
 // ============================================================================
@@ -996,7 +997,7 @@ gp_prepare_scale :: proc(
 	if moves.count != 1 { return }
 	result, applied := apply_move(source, moves.items[0])
 	testing.expect(t, applied, "the scale move should apply", loc = loc)
-	ok = gameplay_prepare_scale_animation(&anim, source, result, moves.items[0])
+	anim, _, ok = gameplay_prepare_scale_animation(source, result, moves.items[0])
 	testing.expect(t, ok, "the scale animation should be prepared", loc = loc)
 	return
 }
@@ -1012,13 +1013,13 @@ given_3x_equals_18_when_dividing_by_3_then_the_coefficient_cancels_and_18_become
 	testing.expect_value(t, anim.factor, 3)
 	testing.expect(t, anim.cancelled[0], "the 3 is cleared by the chip")
 	testing.expect(t, !anim.cancelled[1] && !anim.cancelled[2], "x and = survive")
-	testing.expect_value(t, anim.source_to_result[1], 0) // x glides
-	testing.expect_value(t, anim.source_to_result[2], 1) // = glides
+	testing.expect_value(t, anim.alignment.source_to_result[1], 0) // x glides
+	testing.expect_value(t, anim.alignment.source_to_result[2], 1) // = glides
 	testing.expect_value(t, anim.value_lo, 3)
 	testing.expect_value(t, anim.value_hi, 3)
 	testing.expect_value(t, anim.result_lo, 2)
 	testing.expect_value(t, anim.result_hi, 2)
-	testing.expect_value(t, anim.source_to_result[3], -1) // 18 morphs into 6
+	testing.expect_value(t, anim.alignment.source_to_result[3], -1) // 18 morphs into 6
 }
 
 @(test)
@@ -1030,7 +1031,7 @@ given_minus_3x_equals_12_when_dividing_by_minus_3_then_the_sign_and_coefficient_
 	// source: − 3 x = 12    result: x = − 4
 	testing.expect_value(t, anim.factor, -3)
 	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "−3 is cleared as one coefficient")
-	testing.expect_value(t, anim.source_to_result[2], 0)
+	testing.expect_value(t, anim.alignment.source_to_result[2], 0)
 	testing.expect_value(t, anim.value_lo, 4)
 	testing.expect_value(t, anim.value_hi, 4)
 	testing.expect_value(t, anim.result_lo, 2) // the new value is "−4": two tiles
@@ -1048,7 +1049,7 @@ given_minus_x_equals_5_when_multiplying_by_minus_1_then_the_sign_cancels_and_5_b
 	testing.expect_value(t, anim.factor, -1)
 	testing.expect(t, anim.cancelled[0], "the leading minus is the coefficient −1")
 	testing.expect(t, !anim.cancelled[1], "x survives")
-	testing.expect_value(t, anim.source_to_result[1], 0)
+	testing.expect_value(t, anim.alignment.source_to_result[1], 0)
 	testing.expect_value(t, anim.value_lo, 3)
 	testing.expect_value(t, anim.value_hi, 3)
 	testing.expect_value(t, anim.result_lo, 2)
@@ -1216,4 +1217,40 @@ given_a_move_plays_forward_when_its_clock_is_read_then_time_runs_with_elapsed ::
 	testing.expect_value(t, gameplay_animation_time(a), f32(0.4))
 	a.playback = .Rewind
 	testing.expect_value(t, gameplay_animation_time(a), f32(1.2))
+}
+
+// ============================================================================
+// Feature: swap (commute) animation
+//   Rule: the two commuted blocks are found by diffing source and result
+//         tokens; the shape decides which signs travel with which term.
+// ============================================================================
+
+@(test)
+given_each_commute_shape_when_the_swap_is_prepared_then_blocks_and_shape_match :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		source, result:      string,
+		shape:               Swap_Shape,
+		start, a_len, b_len: int,
+	}
+	cases := []Case {
+		{"2x + 3 = 9", "3 + 2x = 9", .Plain, 0, 2, 1},
+		{"x − 3 = 5", "−3 + x = 5", .Minus_Follows_B, 0, 1, 1},
+		{"−3 + x = 5", "x − 3 = 5", .Minus_Leads_A, 0, 2, 1},
+		{"x + 2 − 3 = 5", "x − 3 + 2 = 5", .Signed_Terms, 1, 2, 2},
+	}
+	for c in cases {
+		source, source_err := parse_equation(c.source)
+		result, result_err := parse_equation(c.result)
+		testing.expect_value(t, source_err, Parse_Error.None)
+		testing.expect_value(t, result_err, Parse_Error.None)
+		anim, duration, ok := gameplay_prepare_swap_animation(source, result, {})
+		testing.expectf(t, ok, "%s → %s should animate", c.source, c.result)
+		testing.expect_value(t, duration, GP_SWAP_DURATION)
+		testing.expect_value(t, anim.shape, c.shape)
+		testing.expect_value(t, anim.swap_start, c.start)
+		testing.expect_value(t, anim.swap_a_len, c.a_len)
+		testing.expect_value(t, anim.swap_b_len, c.b_len)
+	}
 }

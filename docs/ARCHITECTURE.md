@@ -81,19 +81,23 @@ The gameplay screen is split by concern:
 | File | Responsibility |
 | --- | --- |
 | `workspace.odin` | Puzzle session: start/target equations, move history, term/operator selection, valid moves for the current scope, undo/restart |
-| `gameplay_state.odin` | Screen state, input handling, applying moves, and preparing formula animations |
-| `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, and animations |
+| `gameplay_state.odin` | Screen state, input handling, apply/undo/restart |
+| `gameplay_view.odin` | Drawing panels, formula tiles, preview, and history |
+| `gameplay_animation.odin` | Animation payload types, playback (forward/rewind) timing, and the per-move preparers |
+| `gameplay_animation_view.odin` | Drawing each animation payload and the rewind overlay |
+| `puzzles.odin` | Puzzle catalog (`PUZZLES`) and the HUD run info derived from progress |
 | `gameplay_layout.odin` | Fixed panel and formula-tile geometry |
 | `hud.odin` | Round, score, streak, and clock formatting |
 | `algebra.odin` | Compatibility façade re-exporting `src/algebra` names to feature code |
 
-Applying a move starts a short, non-interactive formula animation whose payload depends on the move kind. Each payload is prepared from the source and result token lists in `gameplay_state.odin` and drawn in `gameplay_view.odin`:
+Applying a move starts a short, non-interactive formula animation whose payload depends on the move kind. `gameplay_move_animation` picks the preparer; every preparer has the shape `(source, result, move) -> (payload, duration, ok)` and builds its payload from the source and result token lists. Drawing is in `gameplay_animation_view.odin`. Undo replays the same animation backwards (`Gameplay_Playback.Rewind`), so every move animation is reversible without extra code:
 
 | Move kind | Payload | What the player sees |
 | --- | --- | --- |
 | Distribute | `Gameplay_Distribution_Animation` | The multiplier visits each term inside the brackets |
 | Combine constants / like terms | `Gameplay_Magnet_Animation` | Like terms are pulled into the combined term |
 | Add / subtract to both sides | `Gameplay_Balance_Animation` | An operand chip drops on each side, cancels the target term (or merges into a like term), then unchanged tokens glide into the simplified result |
+| Divide / multiply both sides (`ax = c`) | `Gameplay_Scale_Animation` | A `÷a` / `×k` chip clears the coefficient on the left and turns `c` into the new value on the right |
 | Commute | `Gameplay_Swap_Animation` | Two adjacent terms orbit into each other's slot; signs travel with their terms |
 
 If preparation cannot match the tokens, no animation plays and the result appears immediately. Animations are presentation-only: the workspace already holds the result when the animation starts.
@@ -200,7 +204,7 @@ flowchart TB
 | --- | --- | --- |
 | New screen or screen-specific rules | `src/features/` | Keep its state, update, and drawing logic with the feature/screen flow. |
 | Equation rules, new move kinds, parsing or printing | `src/algebra/` | Keep it UI-free; expose results as values the gameplay screen can display. |
-| New move animation | `src/features/gameplay_state.odin` + `gameplay_view.odin` | Add a payload to `Gameplay_Animation_Payload`, prepare it from source/result tokens, and draw it. |
+| New move animation | `src/features/gameplay_animation.odin` + `gameplay_animation_view.odin` | Add a payload to `Gameplay_Animation_Payload`, a `gameplay_prepare_*` with the common shape, a case in `gameplay_move_animation`, and a draw proc. |
 | Generic UI tree/layout behavior reused by screens | `src/core/` | Keep reusable UI foundations independent of a particular screen. |
 | Raylib window, drawing, or resource-manager implementation | `src/platform/` | Keep backend-specific calls at the platform edge. |
 | Backend-neutral renderer contract or shared value type | `src/shared/` | Add only values/contracts needed across package boundaries. |
