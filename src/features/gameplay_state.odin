@@ -237,12 +237,31 @@ Gameplay_Swap_Animation :: struct {
 	swap_b_len:        int, // tokens in term B (right of the operator)
 	swap_signed:       bool, // term A has a leading sign that moves with it
 	swap_signed_terms: bool, // both adjacent terms carry their signs while swapping
+	swap_minus_with_b: bool, // `A − B` → `−B + A`: the minus travels with B, a plus appears
+}
+
+// Add/Subtract to both sides: an operand chip drops onto each side, cancels the
+// target term on one side and merges into (or joins) the other, then the formula
+// reflows into the simplified result.
+Gameplay_Balance_Animation :: struct {
+	source_tokens:      Token_List,
+	result_tokens:      Token_List,
+	adding:             bool, // chip reads "+c" (true) or "−c"
+	coef:               i64,
+	var_name:           u8, // 0 for a constant operand
+	target_side:        Side,
+	cancels:            bool, // the target term disappears from the result
+	cancelled:          [MAX_TOKENS]bool, // source tokens that annihilate with the chip
+	merge_lo, merge_hi: int, // source term on the other side the chip merges into; -1 if none
+	source_to_result:   [MAX_TOKENS]int, // result slot for each surviving source token, -1 fades
+	result_matched:     [MAX_TOKENS]bool, // result tokens that come from a source token
 }
 
 Gameplay_Animation_Payload :: union {
 	Gameplay_No_Animation,
 	Gameplay_Distribution_Animation,
 	Gameplay_Magnet_Animation,
+	Gameplay_Balance_Animation,
 	Gameplay_Swap_Animation, // Commute: term A and term B orbit into each other's slot
 }
 
@@ -257,6 +276,7 @@ Gameplay_Animation :: struct {
 GP_DISTRIBUTION_PASS_DURATION :: f32(0.52)
 GP_DISTRIBUTION_SETTLE_DURATION :: f32(0.24)
 GP_SWAP_DURATION :: f32(0.9)
+GP_BALANCE_DURATION :: f32(1.6)
 
 Gameplay_State :: struct {
 	puzzle:            Puzzle,
@@ -511,10 +531,14 @@ gameplay_apply_selected :: proc(s: ^Gameplay_State) -> bool {
 			animation.payload = distribution
 			s.formula_animation = animation
 		}
-	} else if move.kind == .Combine_Constants ||
-	   move.kind == .Combine_Like_Terms ||
-	   move.kind == .Add_To_Both ||
-	   move.kind == .Subtract_From_Both {
+	} else if move.kind == .Add_To_Both || move.kind == .Subtract_From_Both {
+		balance: Gameplay_Balance_Animation
+		if gameplay_prepare_balance_animation(&balance, before, animation.result, move) {
+			animation.duration = GP_BALANCE_DURATION
+			animation.payload = balance
+			s.formula_animation = animation
+		}
+	} else if move.kind == .Combine_Constants || move.kind == .Combine_Like_Terms {
 		magnet: Gameplay_Magnet_Animation
 		gameplay_prepare_magnet_animation(&magnet, before, animation.result, move)
 		if magnet.pair_count > 0 {
@@ -611,6 +635,124 @@ gameplay_prepare_magnet_animation :: proc(
 	}
 }
 
+gp_token_index_of :: proc(tokens: ^Token_List, text: string) -> int {
+	for i in 0 ..< tokens.count {
+		if tokens.items[i].kind == .Operator && label_str(&tokens.items[i].text) == text {
+			return i
+		}
+	}
+	return -1
+}
+
+// Longest common subsequence between the source (minus `skip`) and the result,
+// so unchanged tokens can glide to their new slot while the rest fades.
+// Returns how many source tokens were matched.
+gp_balance_align :: proc(
+	animation: ^Gameplay_Balance_Animation,
+	skip: ^[MAX_TOKENS]bool,
+) -> int {
+	src, res := &animation.source_tokens, &animation.result_tokens
+	n, m := src.count, res.count
+	dp: [MAX_TOKENS + 1][MAX_TOKENS + 1]int
+	for i := n - 1; i >= 0; i -= 1 {
+		for j := m - 1; j >= 0; j -= 1 {
+			if !skip[i] && gp_token_same(src.items[i], res.items[j]) {
+				dp[i][j] = dp[i + 1][j + 1] + 1
+			} else {
+				dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+			}
+		}
+	}
+	for i in 0 ..< n { animation.source_to_result[i] = -1 }
+	for j in 0 ..< m { animation.result_matched[j] = false }
+	i, j := 0, 0
+	for i < n && j < m {
+		if !skip[i] && gp_token_same(src.items[i], res.items[j]) && dp[i][j] == dp[i + 1][j + 1] + 1 {
+			animation.source_to_result[i] = j
+			animation.result_matched[j] = true
+			i += 1
+			j += 1
+		} else if dp[i + 1][j] >= dp[i][j + 1] {
+			i += 1
+		} else {
+			j += 1
+		}
+	}
+	return dp[0][0]
+}
+
+gameplay_prepare_balance_animation :: proc(
+	animation: ^Gameplay_Balance_Animation,
+	source, result: Equation,
+	move: Move,
+) -> bool {
+	animation.source_tokens = tokenize(source)
+	animation.result_tokens = tokenize(result)
+	src := &animation.source_tokens
+	animation.adding = move.kind == .Add_To_Both
+	animation.coef = move.operand.coef
+	animation.target_side = move.side
+	animation.merge_lo, animation.merge_hi = -1, -1
+	equals := gp_token_index_of(src, "=")
+	if equals < 0 || src.count == 0 { return false }
+	if move.operand.has_var {
+		for i in 0 ..< src.count {
+			if src.items[i].kind == .Variable {
+				animation.var_name = label_str(&src.items[i].text)[0]
+				break
+			}
+		}
+		if animation.var_name == 0 { animation.var_name = 'x' }
+	}
+
+	// When the balance move would finish the solve, the result keeps the
+	// operation explicit (`… + c = … + c`): every source token survives.
+	none: [MAX_TOKENS]bool
+	if gp_balance_align(animation, &none) == src.count { return true }
+
+	// Otherwise the target term (and its sign) annihilates with the chip.
+	animation.cancels = true
+	side_lo, side_hi := 0, equals // exclusive
+	other_lo, other_hi := equals + 1, src.count
+	if move.side == .Right {
+		side_lo, side_hi, other_lo, other_hi = other_lo, other_hi, side_lo, side_hi
+	}
+	first := -1
+	for i in side_lo ..< side_hi {
+		if src.items[i].term == move.target && move.target != NO_EXPR {
+			animation.cancelled[i] = true
+			if first < 0 { first = i }
+		}
+	}
+	if first < 0 { return false }
+	if first > side_lo && src.items[first - 1].kind == .Operator {
+		sign := label_str(&src.items[first - 1].text)
+		if sign == "+" || sign == "−" { animation.cancelled[first - 1] = true }
+	}
+
+	// The chip on the other side merges into a like term when there is one.
+	for i in other_lo ..< other_hi {
+		term := src.items[i].term
+		if term == NO_EXPR { continue }
+		lo, hi := i, i
+		for hi + 1 < other_hi && src.items[hi + 1].term == term { hi += 1 }
+		has_var, plain := false, true
+		for k in lo ..= hi {
+			#partial switch src.items[k].kind {
+			case .Variable: has_var = true
+			case .Paren, .Operator: plain = false
+			}
+		}
+		if plain && has_var == move.operand.has_var {
+			animation.merge_lo, animation.merge_hi = lo, hi
+			break
+		}
+	}
+
+	gp_balance_align(animation, &animation.cancelled)
+	return true
+}
+
 gp_token_same :: proc(a, b: Token) -> bool {
 	x, y := a, b
 	return a.kind == b.kind && label_str(&x.text) == label_str(&y.text)
@@ -674,6 +816,7 @@ gameplay_prepare_signed_swap_animation :: proc(
 				animation.swap_start = start
 				animation.swap_a_len = a_len
 				animation.swap_b_len = b_len
+				animation.swap_minus_with_b = true
 				return true
 			}
 		}

@@ -1,0 +1,128 @@
+# Formula Arcana Roadmap
+
+**Status:** Working draft, 2026-11-30.
+**Scope:** What to build next, design ideas worth exploring, and technical risks. For how the code is organized today, see [ARCHITECTURE.md](ARCHITECTURE.md). Small housekeeping items stay in [TODO.md](TODO.md).
+
+Items marked **(idea)** are proposals, not decisions. Everything else describes a real gap found in the current code.
+
+## Where things stand
+
+One puzzle is fully playable: *The Art of Isolation*, `3(x − 4) + 8 = 2x + 17` → `x = 21`. On that puzzle the player can select terms or operators, see valid moves with previews, apply and undo them, browse the history, and watch an animation for each move kind.
+
+Everything around that single puzzle is still a frame:
+
+- **Puzzles:** 19 of the 20 entries in `PUZZLES` ([gameplay_state.odin](../src/features/gameplay_state.odin)) have only a title and a goal: no start formula, several duplicate titles, and goals the engine cannot represent (powers, logs, boolean logic).
+- **Run loop:** solving a puzzle doesn't unlock the next one, and score and streak always stay at 0.
+- **Persistence:** `Config` and `Progress` are never saved to disk.
+- **Placeholder screens:** Settings and Archives.
+- **Category tabs:** ALGEBRA / ARITHMETIC / LOGIC / PHYSICS only highlight the current puzzle's category.
+- **Engine scope:** the algebra engine handles single-variable linear equations with integer coefficients. The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
+
+## Milestones
+
+The order is deliberate: first finish one complete loop, then add content, then meta-progression, then polish.
+
+### M1: Complete game loop (vertical slice)
+
+Goal: a player can go from menu → puzzle → solved → reward → next puzzle, and come back tomorrow with progress intact.
+
+- [ ] **Solved state flow:** a result panel (moves used, time, score), plus *Next puzzle* / *Retry* / *Back*.
+- [ ] **Unlock on solve:** set the next bit in `Progress.unlocked`. Nothing writes to it today.
+- [ ] **Scoring:** define the formula (see [Scoring ideas](#scoring-and-pacing)) and update `Run_Info.score` / `streak`.
+- [ ] **Persistence:** save and load `Config` and `Progress` to a versioned file, through a host-side file service so `features` stays deterministic.
+- [ ] **Three to five real linear puzzles** that use every current move kind, so the slice can be tuned.
+- [ ] **Delete or hide placeholder puzzles** until they have start formulas. The selection screen shouldn't offer unplayable entries.
+
+### M2: Engine breadth and content
+
+Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra puzzles).
+
+- [ ] **Player-chosen transformations:** implement `apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` ([rewrite.odin](../src/algebra/rewrite.odin)), then re-enable their commented-out tests.
+- [ ] **UI for free-form moves:** "multiply both sides by …", "square both sides". Show the `Equivalence` result as a warning when a move is not equivalence-preserving.
+- [ ] **`Multiply_Both`, `Apply_Function` (Square), `Associate`:** these move kinds exist but nothing offers or animates them.
+- [ ] **Rational numbers:** `Divide_Both` is only offered when the division is exact. Real puzzles need fractions such as `x = 7/2`.
+- [ ] **Solver search:** a shortest-path search over moves (breadth-first search or A*). This unlocks par scores, hints, puzzle validation, and the generator below.
+- [ ] **Puzzle data out of code:** move `PUZZLES` to an asset file (ties in with the TODO item *Construct UI by asset file*). Validate every puzzle at load time: it parses, and the solver can reach the goal.
+- [ ] **Difficulty curve:** an ordered campaign introducing one concept at a time: balance → combine → distribute → negative terms → fractions → variables on both sides.
+
+### M3: Meta-progression and other categories
+
+- [ ] **Archives:** a codex of rules the player has used, filled from the rule strings `printer.odin` already produces **(idea)**.
+- [ ] **Settings:** wire `Audio_Settings` / `Graphics_Settings` to the real window and (future) audio. There is no audio system yet.
+- [ ] **Category tabs become real:** each category gets its own puzzle set and its own completion rules.
+- [ ] **ARITHMETIC:** order of operations, simplifying expressions with no `=` goal. This probably fits the current engine with small extensions.
+- [ ] **PHYSICS:** "solve for *a*" in `v = u + at`. Needs multi-variable support (see [technical concerns](#algebra-engine)).
+- [ ] **LOGIC:** boolean identities (De Morgan, implication). This is a different term language, so treat it as a separate engine, not an extension of `algebra`.
+
+### M4: Polish and release
+
+- [ ] Sound effects for moves and solves, plus music.
+- [ ] Onboarding for the first puzzle: highlight a term, explain "select, then apply".
+- [ ] Keyboard-only play: tile focus with arrow keys, apply with Confirm. The input events already exist.
+- [ ] Hint system (needs solver search).
+- [ ] Release builds without hot reload, tested on every target OS.
+- [ ] **Testing bot** (from TODO.md): an automated player that solves every puzzle through gameplay input, run in CI.
+
+## Game design ideas
+
+### Core feel
+
+- **Moves as spells (idea):** keep the arcane framing consistent. Operand chips in the balance animation read as runes being placed on both sides of the scale, and the `=` pulses as the "balance" of the equation. Extend that language to the other animations and to sound.
+- **Mistakes are lessons, not walls (idea):** once free-form transformations exist, allow non-equivalent moves (multiply by 0, squaring). Show the consequence ("this lost information", "check for extra roots") instead of blocking the move. Undo is already cheap.
+- **Every move is visible:** each move kind should have an animation that explains *why* the result looks the way it does. Commute, distribute, combine and balance already do; future kinds should meet the same bar.
+
+### Scoring and pacing
+
+- **Par score (idea):** par = the solver's shortest move count. Score rewards solving at or under par, plus a smaller bonus for time. The timer counts up and is a stat, not a countdown, so as not to punish thinking.
+- **Streak (idea):** consecutive puzzles solved at par or better.
+- **Stars (idea):** 1 star for solving, 2 for par, 3 for par without hints or undo.
+
+### Puzzle types (ideas)
+
+| Type | Rule | Teaches |
+| --- | --- | --- |
+| Isolate | Reach `x = k` | Core solving |
+| Prove | Turn the left side into the right side using identity moves only | Equivalence, identities |
+| Restricted | A move kind is forbidden or limited ("no Distribute") | Alternative paths |
+| Budget | Solve in at most N moves | Planning |
+| Repair | Starts from a broken derivation; find the invalid step | Equivalence checks |
+
+### Content generation (idea)
+
+Generate puzzles backward: start from `x = k` and apply random inverse moves, then use the solver to measure difficulty (shortest-path length and number of move kinds used). That gives a daily puzzle and endless practice without hand-authoring.
+
+## Technical concerns
+
+### Algebra engine
+
+- **Fixed capacities:** `MAX_TOKENS = 24`, `MAX_NODES = 64`, `MAX_MOVES = 8`, `MAX_TERMS = 16`, `MAX_HISTORY = 16`. A two-sided equation with a few grouped terms gets close to 24 tokens. Overflow needs a defined player-facing behavior (refuse the move with a message), and capacities should be checked when puzzles are loaded.
+- **Integer-only arithmetic:** `i64` coefficients with no rationals; overflow is flagged but not surfaced. Fractions are a prerequisite for most real content (M2).
+- **Single-variable assumption:** `alg_all_moves` bails out when it sees a second variable letter. PHYSICS and any "solve for" puzzle need this lifted.
+- **Recommender vs. legality:** `alg_all_moves` answers "what do we suggest?". Contextual balance and commute moves are patched in separately. The player-chosen transformation API should become the single legality check, so the recommender only does recommending.
+
+### Gameplay code
+
+- **File size:** `gameplay_state.odin` (~1,070 lines) and `gameplay_view.odin` (~1,425 lines) are growing fast. Animation preparation and drawing should move into a `gameplay_animation.odin`, keyed by payload type.
+- **Animation provenance:** swap and balance animations rebuild token correspondences by diffing token lists, while magnet uses `move_animation_map` from `algebra`. Diffing is fragile with repeated tokens (`x + x`, two `2`s). The long-term fix is for `apply_move` to return token provenance (source token → result token) for every move kind, so the view never guesses.
+- **Hardcoded layout:** panel geometry is fixed constants in `gameplay_layout.odin`. That's fine for now, but it blocks the *UI by asset file* TODO and arbitrary aspect ratios.
+- **Façade drift:** `features/algebra.odin` re-exports algebra names by hand, so every new algebra type needs a manual alias. Consider importing `algebra` directly in feature files.
+
+### Platform and hot reload
+
+- **Thin snapshot:** it keeps only the screen category, so a hot reload during gameplay drops the current puzzle and history. Extending the snapshot to puzzle index plus move history would make iterating on animations much faster.
+- **No resource release:** textures and fonts loaded through host callbacks are never released. Repeated screen entry may accumulate them (see [hot-reload.md](hot-reload.md) §13).
+- **No file service:** persistence (M1) needs a host callback, an ABI addition, which means an `ABI_VERSION` bump.
+- **No audio:** neither the host nor the ABI has audio. Design the service before M3/M4 work starts.
+
+### Testing
+
+- Animation correctness is only checked at the preparation level (token mappings), not frame by frame. A small set of "golden" frame captures at fixed progress values would catch visual regressions.
+- The solver, once implemented, should be the oracle for puzzle validity in tests: every shipped puzzle is solvable within capacity limits.
+- The testing bot (M4) is the end-to-end check that every puzzle can be completed through real input.
+
+## Open questions
+
+1. Should the timer ever matter for the score, or stay purely informational?
+2. Is LOGIC worth a second engine, or should the categories narrow to algebra-adjacent topics (ARITHMETIC, ALGEBRA, PHYSICS)?
+3. Hand-authored campaign, generated puzzles, or both (campaign for teaching, generator for practice)?
+4. Should non-equivalent moves be allowed at all, or only in a dedicated "Repair" puzzle type?

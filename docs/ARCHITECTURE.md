@@ -7,7 +7,7 @@
 
 Formula Arcana is an Odin game application using Raylib for its window and drawing backend. A stable host process owns the window, platform services, renderer, event polling, and frame loop. Game logic is loaded from a dynamically linked module and can be replaced during development without restarting the host.
 
-The current codebase contains an interactive main menu and a puzzle-selection flow, plus a gameplay foundation that is still in progress. Archives and Settings are placeholders. Gameplay and equation-algebra code contain explicit stubs; their presence does not mean the feature is complete. See [Current implementation status](#current-implementation-status).
+The current codebase contains an interactive main menu, a puzzle-selection flow, and a playable equation-transformation screen backed by a standalone algebra engine. Archives and Settings are placeholders. The algebra package still contains explicit stubs for player-chosen transformations; see [Current implementation status](#current-implementation-status).
 
 ## Quick orientation
 
@@ -15,12 +15,13 @@ The current codebase contains an interactive main menu and a puzzle-selection fl
 | --- | --- | --- |
 | Host process and frame loop | `src/main.odin` | Window lifetime, host services, event translation, update/draw calls, reload polling |
 | Module implementation | `src/game_module/module.odin` | Module state, screen composition, ABI callbacks, snapshot serialization |
-| Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, gameplay scaffolding |
+| Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, gameplay screen and animations |
+| Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, rewriting, equivalence, solver status |
 | Reusable application/UI foundations | `src/core/` | Events, navigation, configuration/progress values, UI tree and drawing |
 | ABI and reload loader | `src/hot_reload/` | ABI declarations, dynamic library lifecycle, source watcher |
 | Raylib integration | `src/platform/` | Window, renderer, texture and font managers |
 | Backend-neutral contracts | `src/shared/` | Renderer, geometry, input and resource-ID values |
-| Build and tests | `build.sh` | Format, build, module, run, test, and clean commands |
+| Build and tests | `build.sh` | Format, build, module, run, test, and clean commands (tests: `core`, `features`, `algebra`) |
 | Reload design details | `docs/hot-reload.md` | Detailed ABI, transaction, snapshot, and failure-handling notes |
 
 ## Runtime and frame flow
@@ -43,7 +44,7 @@ flowchart TD
     Replace --> Poll
 ```
 
-The current update API has no delta-time argument. Platform events are delivered as a flat array of ABI event records. The host tracks window dimensions from resize events and supplies the current dimensions when initializing a replacement module.
+The update callback has no separate delta-time argument; frame time is delivered as an `EVENT_TICK_INPUT` record (`dt` field) alongside the other events in the flat array of ABI event records. Gameplay uses it for the clock and formula animations. The host tracks window dimensions from resize events and supplies the current dimensions when initializing a replacement module.
 
 ## Packages and responsibilities
 
@@ -55,6 +56,7 @@ src/
 ├── game_module/              # Reloadable module implementation
 ├── core/                     # UI foundations, navigation, events, config/progress
 ├── features/                 # Screen flow and game-facing feature code
+├── algebra/                  # Equation engine (no UI, no host dependencies)
 ├── hot_reload/               # ABI, loader, and development source watcher
 ├── platform/                 # Raylib window, renderer, texture/font managers
 └── shared/                   # Backend-neutral contracts and value types
@@ -72,9 +74,37 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 ### Features: `src/features/`
 
-`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen. `gameplay.odin` and `algebra.odin` define a gameplay/domain direction but currently contain explicit stubs. Settings and Archives are placeholder screens in `screens.odin`.
+`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen. Settings and Archives are placeholder screens in `screens.odin`.
+
+The gameplay screen is split by concern:
+
+| File | Responsibility |
+| --- | --- |
+| `workspace.odin` | Puzzle session: start/target equations, move history, term/operator selection, valid moves for the current scope, undo/restart |
+| `gameplay_state.odin` | Screen state, input handling, applying moves, and preparing formula animations |
+| `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, and animations |
+| `gameplay_layout.odin` | Fixed panel and formula-tile geometry |
+| `hud.odin` | Round, score, streak, and clock formatting |
+| `algebra.odin` | Compatibility façade re-exporting `src/algebra` names to feature code |
+
+Applying a move starts a short, non-interactive formula animation whose payload depends on the move kind. Each payload is prepared from the source and result token lists in `gameplay_state.odin` and drawn in `gameplay_view.odin`:
+
+| Move kind | Payload | What the player sees |
+| --- | --- | --- |
+| Distribute | `Gameplay_Distribution_Animation` | The multiplier visits each term inside the brackets |
+| Combine constants / like terms | `Gameplay_Magnet_Animation` | Like terms are pulled into the combined term |
+| Add / subtract to both sides | `Gameplay_Balance_Animation` | An operand chip drops on each side, cancels the target term (or merges into a like term), then unchanged tokens glide into the simplified result |
+| Commute | `Gameplay_Swap_Animation` | Two adjacent terms orbit into each other's slot; signs travel with their terms |
+
+If preparation cannot match the tokens, no animation plays and the result appears immediately. Animations are presentation-only: the workspace already holds the result when the animation starts.
 
 Keep screen-specific state and behavior together in this package. A domain concept may start in the existing package; add a separate feature package only when the code's cohesion and dependencies justify it.
+
+### Algebra: `src/algebra/`
+
+The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection, and player-facing descriptions.
+
+Balance moves return a simplified result but deliberately keep the operation explicit when simplifying would finish the solve in the same step.
 
 ### Core: `src/core/`
 
@@ -90,13 +120,14 @@ Shared defines backend-neutral values and contracts used across package boundari
 
 ### Assets and build
 
-`assets/` contains the current menu background and font. `build.sh` provides `format`, `build`, `module`, `run`, `test`, and `clean` commands; build artifacts go under `bin/`. The test command runs the `core` and `features` package suites.
+`assets/` contains the menu background image and the UI, display, monospace, and math fonts. `build.sh` provides `format`, `build`, `module`, `run`, `test`, and `clean` commands; build artifacts go under `bin/`. The test command runs the `core`, `features`, and `algebra` package suites with the vet flags used by the build.
 
 ## Dependency direction
 
 The current practical dependency boundaries are:
 
-- `features` depends on `core` and `shared`.
+- `features` depends on `core`, `shared`, and `algebra`.
+- `algebra` depends only on Odin's standard library.
 - `core` uses `shared` values and renderer contracts where needed.
 - `platform` implements shared renderer/resource behavior using Raylib.
 - `game_module` composes `core`, `features`, `shared`, and the ABI definitions.
@@ -136,12 +167,14 @@ flowchart TB
     subgraph GuestModule ["RELOADABLE GAME MODULE (Dynamic Library — Swappable)"]
         direction TB
         GameMod["<b>src/game_module/module.odin</b><br/>Module Lifecycle, Game_State, Snapshot Serialization"]:::module
-        Features["<b>src/features/</b><br/>Screens (Menu, Puzzle Select, Gameplay/Algebra Stubs)"]:::module
+        Features["<b>src/features/</b><br/>Screens (Menu, Puzzle Select, Gameplay)"]:::module
+        Algebra["<b>src/algebra/</b><br/>Equation Engine (Parse, Moves, Rewrite, Solve)"]:::module
         Core["<b>src/core/</b><br/>UI Tree/Layout, Bounded Event Channel, Navigation, Config"]:::module
 
         GameMod --> Features
         GameMod --> Core
         Features --> Core
+        Features --> Algebra
     end
 
     %% Foundation: Backend-Neutral Contracts
@@ -166,6 +199,8 @@ flowchart TB
 | Change | Likely location | Guideline |
 | --- | --- | --- |
 | New screen or screen-specific rules | `src/features/` | Keep its state, update, and drawing logic with the feature/screen flow. |
+| Equation rules, new move kinds, parsing or printing | `src/algebra/` | Keep it UI-free; expose results as values the gameplay screen can display. |
+| New move animation | `src/features/gameplay_state.odin` + `gameplay_view.odin` | Add a payload to `Gameplay_Animation_Payload`, prepare it from source/result tokens, and draw it. |
 | Generic UI tree/layout behavior reused by screens | `src/core/` | Keep reusable UI foundations independent of a particular screen. |
 | Raylib window, drawing, or resource-manager implementation | `src/platform/` | Keep backend-specific calls at the platform edge. |
 | Backend-neutral renderer contract or shared value type | `src/shared/` | Add only values/contracts needed across package boundaries. |
@@ -175,7 +210,7 @@ flowchart TB
 
 ## Module boundary and ownership
 
-The host/module boundary is a C ABI boundary, not an ordinary Odin package interface. `src/hot_reload/api.odin` defines ABI version 1, fixed-width fields, raw pointers, C strings, flat event records, and callback tables. Do not pass Odin-managed strings, slices, unions, maps, allocators, or game structs across this boundary. Host and module must agree on target, calling convention, integer widths, field layout, and ownership rules.
+The host/module boundary is a C ABI boundary, not an ordinary Odin package interface. `src/hot_reload/api.odin` defines the ABI (currently `ABI_VERSION :: 3`; the entry point keeps the name `game_module_api_v1`), fixed-width fields, raw pointers, C strings, flat event records, and callback tables. Do not pass Odin-managed strings, slices, unions, maps, allocators, or game structs across this boundary. Host and module must agree on target, calling convention, integer widths, field layout, and ownership rules.
 
 | Resource or state | Owner | Lifetime and rule |
 | --- | --- | --- |
@@ -218,20 +253,22 @@ The loader's rollback guarantee concerns which module remains active. It does no
 - Module update/draw calls and flat event translation are wired through the ABI.
 - Development watcher builds a candidate and the loader validates and activates it while retaining the previous module on reported pre-activation failures.
 - Main menu, puzzle-selection flow, core UI foundations, and package tests exist.
+- Gameplay screen: term and operator selection, recommended and contextual moves with previews, apply/undo/restart, transformation history, clock/pause, solved-state detection, and per-move formula animations.
+- Algebra engine: parsing, tokenizing, Distribute, Combine constants/like terms, Add/Subtract to both sides, Divide both sides, Commute, equivalence metadata, and solver status.
 
 ### Partial or placeholder
 
 - Level Select is implemented as a puzzle-selection screen, but should not be read as a complete campaign/progression system.
 - Settings and Archives render placeholders and return to the menu; persisted settings/progress behavior is not wired through these screens.
-- Gameplay and algebra contain scaffolding/stubs. Verify the current tests and implementation before treating these systems as playable.
+- Player-chosen transformations (`apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` in `src/algebra/rewrite.odin`) are still `unimplemented()` stubs; their tests are commented out. Gameplay currently only offers moves from the recommender plus contextual balance/commute moves.
 - Snapshot persistence currently covers only the screen category, not full screen state or game progress.
 - Texture/font manager lifetime is host-wide, and the current ABI has no module-facing resource-release callback.
 
 ### Current limits
 
-- The input surface currently covers mouse button edges, window resize, and navigation keys.
-- The renderer exposes text, filled/outlined rectangles, and textures; it is not a general scene renderer.
-- The update callback has no delta-time parameter.
+- The input surface currently covers mouse position, button edges/held state, and wheel; window resize; frame ticks; and navigation keys (up/down/left/right, confirm, back, undo, pause).
+- The renderer exposes text drawing and measurement, filled/outlined rectangles, textures, and rectangular clipping; it is not a general scene renderer.
+- Frame time arrives only as a tick event, not as an update parameter.
 - Hot reload requires compatible host/module targets and ABI layouts; it is a development workflow, not a general plugin compatibility promise.
 
 ## Build and test commands
@@ -247,7 +284,7 @@ Run from the repository root:
 ./build.sh clean
 ```
 
-`./build.sh test` runs tests under `src/core` and `src/features`. The build script's test target does not currently list the host, platform, or reload transaction as test targets. Reload behavior therefore also needs runtime/manual validation.
+`./build.sh test` runs tests under `src/core`, `src/features`, and `src/algebra`. The build script's test target does not currently list the host, platform, or reload transaction as test targets. Reload behavior therefore also needs runtime/manual validation.
 
 ## Maintaining this document
 

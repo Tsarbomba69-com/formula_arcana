@@ -186,7 +186,7 @@ Use **BDD for the outer loop** and **TDD for the inner loop**:
 Run test suites using:
 
 ```bash
-odin test . -all-packages
+./build.sh test   # core, features, and algebra packages, with the build's vet flags
 ```
 
 ---

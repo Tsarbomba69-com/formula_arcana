@@ -554,22 +554,3 @@ valid_moves :: proc {
 	valid_moves_by_expr,
 	valid_moves_by_token,
 }
-
-// ============================================================================
-// Player-chosen transformations: what is ALLOWED (as opposed to recommended).
-//
-// valid_moves / alg_all_moves answer "what do we suggest?". The procs below
-// answer "what may the player do?" and must never consult the recommender.
-// ============================================================================
-
-// Every kind the player may pick for `eq`. Operands are free, so legality of a
-// concrete request is decided by check_transformation. Empty for a zero-value
-// or overflowed equation.
-applicable_kinds :: proc(eq: Equation) -> Move_Kinds {
-	unimplemented()
-}
-
-// .None == the request is available. Pure: never mutates, never consults recommendations.
-check_transformation :: proc(eq: Equation, t: Transformation) -> Move_Error {
-	unimplemented()
-}

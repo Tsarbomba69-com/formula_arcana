@@ -936,3 +936,38 @@ given_the_window_is_resized_when_a_card_is_clicked_at_the_new_scale_then_it_is_s
 
 	testing.expect_value(t, state.workspace.selected_move, 1)
 }
+
+// ============================================================================
+// Feature: balance (add/subtract to both sides) animation
+// ============================================================================
+
+@(test)
+given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_cancels_and_the_chip_merges :: proc(
+	t: ^testing.T,
+) {
+	source, err := parse_equation("-12 + 3x + 8 = 2x + 17")
+	testing.expect(t, err == .None, "equation should parse")
+	moves := valid_moves_by_token(source, 1) // the "12" tile
+	move: Move
+	found := false
+	for m in moves.items[:moves.count] {
+		if m.kind == .Add_To_Both && !m.operand.has_var && m.operand.coef == 12 {
+			move, found = m, true
+		}
+	}
+	testing.expect(t, found, "Add 12 should be offered")
+	if !found { return }
+	result, ok := apply_move(source, move)
+	testing.expect(t, ok, "Add 12 should apply")
+
+	anim: Gameplay_Balance_Animation
+	testing.expect(t, gameplay_prepare_balance_animation(&anim, source, result, move))
+	testing.expect(t, anim.cancels, "the −12 should cancel")
+	// source tokens: − 12 + 3 x + 8 = 2 x + 17
+	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "the sign and 12 annihilate")
+	testing.expect(t, !anim.cancelled[2], "the plus before 3x is not part of the cancelled term")
+	testing.expect_value(t, anim.merge_lo, 11)
+	testing.expect_value(t, anim.merge_hi, 11)
+	testing.expect(t, anim.source_to_result[3] >= 0, "3 glides to its new slot")
+	testing.expect_value(t, anim.source_to_result[11], -1) // 17 fades as 29 appears
+}
