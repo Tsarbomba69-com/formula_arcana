@@ -668,3 +668,207 @@ prop_balance_moves_never_leap_to_solution :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// ---- BDD Scenario: Divide / Multiply both sides in valid_moves -------------------
+// Feature: clearing the coefficient is the final step of a solve
+//   Rule: "ax = c" offers exactly one move: Multiply by −1 when a = −1,
+//         Divide by a when |a| ≥ 2 and a | c. It isolates x without changing
+//         the solution, and is never offered in any other shape.
+
+// Builds "a·x = c" (a = 1 → plain x).
+build_coef_eq :: proc(a, c: i64, var_name: u8 = 'x') -> (eq: Equation) {
+	v := eq_push_node(&eq, Var{name = var_name})
+	eq.lhs = a == 1 ? v : eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = a}), v)
+	eq.rhs = eq_push_node(&eq, Num{value = c})
+	return
+}
+
+// A coefficient that the final step must clear: anything but 0 and 1.
+rng_clearable_coef :: proc(r: ^Test_Rng) -> i64 {
+	for {
+		a := rng_range_i64(r, -9, 9)
+		if a != 0 && a != 1 { return a }
+	}
+}
+
+is_scale_move :: proc(m: Move) -> bool {
+	return m.kind == .Divide_Both || m.kind == .Multiply_Both
+}
+
+// Divide by d scales the residual by 1/d; multiply by m scales it by m.
+expect_residual_scaled :: proc(t: ^testing.T, before, after: ^Equation, m: Move, seed: u64) {
+	for x in sample_points {
+		b, bok := eval_balance(before, x)
+		a, aok := eval_balance(after, x)
+		if !bok || !aok { continue }
+		if m.kind == .Divide_Both {
+			testing.expectf(
+				t,
+				b == m.operand.coef * a,
+				"seed=%d x=%d: %d != %d × %d",
+				seed,
+				x,
+				b,
+				m.operand.coef,
+				a,
+			)
+		} else {
+			testing.expectf(
+				t,
+				a == m.operand.coef * b,
+				"seed=%d x=%d: %d != %d × %d",
+				seed,
+				x,
+				a,
+				m.operand.coef,
+				b,
+			)
+		}
+	}
+}
+
+@(test)
+prop_coefficient_equation_offers_exactly_one_scale_move_that_isolates_x :: proc(t: ^testing.T) {
+	for seed in u64(7001) ..= (7000 + PROPERTY_TRIALS) {
+		rng := rng_init(seed)
+		a := rng_clearable_coef(&rng)
+		k := rng_range_i64(&rng, -9, 9)
+		eq := build_coef_eq(a, a * k)
+
+		moves := valid_moves(eq)
+		testing.expectf(
+			t,
+			moves.count == 1,
+			"seed=%d %dx = %d: want 1 move, got %d",
+			seed,
+			a,
+			a * k,
+			moves.count,
+		)
+		if moves.count != 1 { continue }
+		m := moves.items[0]
+
+		want_kind := a == -1 ? Move_Kind.Multiply_Both : Move_Kind.Divide_Both
+		want_coef := a == -1 ? i64(-1) : a
+		testing.expectf(t, m.kind == want_kind, "seed=%d a=%d: kind %v", seed, a, m.kind)
+		testing.expectf(
+			t,
+			m.operand.coef == want_coef,
+			"seed=%d a=%d: coef %d",
+			seed,
+			a,
+			m.operand.coef,
+		)
+
+		out, ok := apply_move(eq, m)
+		testing.expectf(t, ok, "seed=%d: offered %v must apply", seed, m.kind)
+		if !ok { continue }
+		testing.expectf(
+			t,
+			is_solved(out, build_coef_eq(1, k)),
+			"seed=%d: %dx = %d did not reach x = %d",
+			seed,
+			a,
+			a * k,
+			k,
+		)
+		expect_residual_scaled(t, &eq, &out, m, seed)
+	}
+}
+
+@(test)
+prop_inexact_division_is_never_offered :: proc(t: ^testing.T) {
+	for seed in u64(8001) ..= (8000 + PROPERTY_TRIALS) {
+		rng := rng_init(seed)
+		a := rng_clearable_coef(&rng)
+		if a == -1 { continue } 	// every integer divides by −1
+		c := rng_range_i64(&rng, -50, 50)
+		if c % a == 0 { c += 1 } 	// |a| ≥ 2, so c + 1 is not a multiple
+		eq := build_coef_eq(a, c)
+
+		moves := valid_moves(eq)
+		for m in moves.items[:moves.count] {
+			testing.expectf(
+				t,
+				!is_scale_move(m),
+				"seed=%d %dx = %d: offered %v",
+				seed,
+				a,
+				c,
+				m.kind,
+			)
+		}
+	}
+}
+
+@(test)
+prop_scale_moves_only_appear_as_the_final_step :: proc(t: ^testing.T) {
+	for seed in u64(9001) ..= (9000 + PROPERTY_TRIALS) {
+		rng := rng_init(seed)
+		eq := gen_random_equation(&rng, 'x')
+		if eq.overflow { continue }
+
+		moves := valid_moves(eq)
+		for m in moves.items[:moves.count] {
+			if !is_scale_move(m) { continue }
+
+			left, right := alg_analyze(&eq, .Left), alg_analyze(&eq, .Right)
+			final_shape :=
+				left.count == 1 &&
+				left.items[0].kind == .Var &&
+				right.count == 1 &&
+				right.items[0].kind == .Const
+			testing.expectf(
+				t,
+				final_shape,
+				"seed=%d: %v offered before the equation reads ax = c",
+				seed,
+				m.kind,
+			)
+
+			out, ok := apply_move(eq, m)
+			testing.expectf(t, ok, "seed=%d: offered %v must apply", seed, m.kind)
+			if !ok { continue }
+			testing.expectf(
+				t,
+				is_already_isolated_var(&out),
+				"seed=%d: %v did not isolate x",
+				seed,
+				m.kind,
+			)
+			expect_residual_scaled(t, &eq, &out, m, seed)
+		}
+	}
+}
+
+@(test)
+prop_only_coefficient_and_variable_tokens_offer_the_scale_move :: proc(t: ^testing.T) {
+	for seed in u64(10001) ..= (10000 + PROPERTY_TRIALS) {
+		rng := rng_init(seed)
+		a := rng_clearable_coef(&rng)
+		eq := build_coef_eq(a, a * rng_range_i64(&rng, -9, 9))
+		var_term := eq.lhs
+
+		tokens := tokenize(eq)
+		for i in 0 ..< tokens.count {
+			tok := tokens.items[i]
+			want := tok.term == var_term && (tok.kind == .Constant || tok.kind == .Variable)
+			got := false
+			moves := valid_moves(eq, i)
+			for m in moves.items[:moves.count] {
+				if is_scale_move(m) { got = true }
+			}
+			testing.expectf(
+				t,
+				got == want,
+				"seed=%d a=%d token %d %q: offered=%v want=%v",
+				seed,
+				a,
+				i,
+				label_str(&tok.text),
+				got,
+				want,
+			)
+		}
+	}
+}

@@ -82,11 +82,14 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 		}
 	}
 
-	// ---- c: "ax = c" ----
+	// ---- c: "ax = c" — clear the coefficient ----
+	// −x = c reads as "multiply by −1"; |a| ≥ 2 divides, but only exactly (integer engine).
 	if moves.count == 0 && sides[0].count == 1 && sides[1].count == 1 && has_left_var {
 		rc, rc_ok := const_term[Side.Right].?
 		a := left_var.value
-		if rc_ok && a != 0 && a != 1 && rc.value % a == 0 {
+		if rc_ok && a == -1 {
+			alg_push_move(&moves, Move{.Multiply_Both, .Left, left_var.node, {-1, false}})
+		} else if rc_ok && a != 0 && a != 1 && rc.value % a == 0 {
 			alg_push_move(&moves, Move{.Divide_Both, .Left, left_var.node, {a, true}})
 		}
 	}
@@ -99,19 +102,14 @@ alg_move_touches :: proc(eq: ^Equation, m: Move, term: Expr_Id) -> bool {
 	#partial switch m.kind {
 	case .Distribute, .Add_To_Both, .Subtract_From_Both: return m.target == term
 	case .Associate, .Commute: return m.target == term
-	case .Multiply_Both, .Apply_Function: return false // player requests, never offered as steps
+	case .Divide_Both, .Multiply_Both: return m.target == term // the coefficient term being cleared
+	case .Apply_Function: return false // player request, never offered as a step
 	case .Combine_Constants, .Combine_Like_Terms:
 		info := alg_analyze(eq, m.side)
 		want: Term_Kind = m.kind == .Combine_Constants ? .Const : .Var
 		for t in info.items[:info.count] {
 			if t.node == term && t.kind == want { return true }
 		}
-	case .Divide_Both: for side in Side {
-				info := alg_analyze(eq, side)
-				for t in info.items[:info.count] {
-					if t.node == term { return true }
-				}
-			}
 	}
 	return false
 }

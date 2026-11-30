@@ -245,47 +245,147 @@ given_an_equation_when_the_equals_sign_is_selected_then_no_local_operation_move_
 }
 
 // ============================================================================
-// Feature: player-chosen transformations are allowed independently of recommendations
+// Feature: valid_moves offers divide / multiply both sides as the final step
+//   Rule: once the equation reads "ax = c", the coefficient is cleared:
+//         Divide by a when |a| ≥ 2 and a divides c exactly (integer engine),
+//         Multiply by −1 when a = −1. Never earlier, never for an inexact split.
 // ============================================================================
 
-// ALL_KINDS :: Move_Kinds{.Add_To_Both, .Subtract_From_Both, .Multiply_Both, .Divide_Both, .Apply_Function}
+@(private = "file")
+find_kind :: proc(moves: Move_List, kind: Move_Kind) -> (Move, bool) {
+	moves := moves
+	for m in moves.items[:moves.count] {
+		if m.kind == kind { return m, true }
+	}
+	return {}, false
+}
 
-// @(test)
-// given_a_valid_equation_when_inspecting_then_every_transformation_kind_is_applicable :: proc(
-// 	t: ^testing.T,
-// ) {
-// 	eq := parse_ok(t, "x = 3")
-// 	testing.expect_value(t, applicable_kinds(eq), ALL_KINDS)
-// }
+@(private = "file")
+expect_only_move :: proc(
+	t: ^testing.T,
+	src: string,
+	kind: Move_Kind,
+	coef: i64,
+	title: string,
+	result: string,
+	loc := #caller_location,
+) {
+	eq := parse_ok(t, src, loc)
+	moves := valid_moves(eq)
 
-// @(test)
-// given_no_equation_when_inspecting_then_no_transformation_kind_is_applicable :: proc(
-// 	t: ^testing.T,
-// ) {
-// 	testing.expect_value(t, applicable_kinds(Equation{}), Move_Kinds{})
-// }
+	testing.expect_value(t, moves.count, 1, loc)
+	if moves.count != 1 { return }
+	m := moves.items[0]
+	testing.expect_value(t, m.kind, kind, loc)
+	testing.expect_value(t, m.operand.coef, coef, loc)
+	expect_label(t, title_of(eq, m), title, loc)
 
-// @(test)
-// given_a_solved_looking_equation_when_the_recommender_offers_nothing_then_transformations_are_still_applicable :: proc(
-// 	t: ^testing.T,
-// ) {
-// 	eq := parse_ok(t, "x = 3")
+	out, ok := apply_move(eq, m)
+	testing.expect(t, ok, "the offered move must apply", loc = loc)
+	expect_equation(t, out, result, loc)
+}
 
-// 	// The recommender has no advice here, yet the player's request is still legal.
-// 	testing.expect_value(t, valid_moves(eq).count, 0)
-// 	testing.expect_value(t, check_transformation(eq, add_to_both(5)), Move_Error.None)
-// 	expect_transformed(t, "x = 3", add_to_both(5), "x + 5 = 8", .Equivalent)
-// }
+@(test)
+given_3x_equals_21_when_listing_moves_then_only_divide_by_3_is_offered_and_isolates_x :: proc(
+	t: ^testing.T,
+) {
+	expect_only_move(t, "3x = 21", .Divide_Both, 3, "Divide by 3", "x = 7")
+}
 
-// @(test)
-// given_a_zero_divisor_when_checked_then_division_by_zero_is_reported :: proc(t: ^testing.T) {
-// 	eq := parse_ok(t, "2x + 4 = 10")
-// 	testing.expect_value(t, check_transformation(eq, divide_both(0)), Move_Error.Division_By_Zero)
-// 	testing.expect_value(t, check_transformation(eq, divide_both(2)), Move_Error.None)
-// }
+@(test)
+given_minus_3x_equals_12_when_listing_moves_then_divide_by_minus_3_is_offered_and_isolates_x :: proc(
+	t: ^testing.T,
+) {
+	expect_only_move(t, "−3x = 12", .Divide_Both, -3, "Divide by −3", "x = −4")
+}
 
-// @(test)
-// given_a_zero_multiplier_when_checked_then_it_is_still_available :: proc(t: ^testing.T) {
-// 	eq := parse_ok(t, "x = 3")
-// 	testing.expect_value(t, check_transformation(eq, multiply_both(0)), Move_Error.None)
-// }
+@(test)
+given_minus_x_equals_7_when_listing_moves_then_multiply_by_minus_1_is_offered_instead_of_divide :: proc(
+	t: ^testing.T,
+) {
+	expect_only_move(t, "−x = 7", .Multiply_Both, -1, "Multiply by −1", "x = −7")
+
+	_, has_divide := find_kind(valid_moves(parse_ok(t, "−x = 7")), .Divide_Both)
+	testing.expect(t, !has_divide, "−x = 7 must not offer Divide by −1")
+}
+
+@(test)
+given_minus_x_equals_7_when_describing_multiply_then_the_card_shows_the_rule_and_raw_preview :: proc(
+	t: ^testing.T,
+) {
+	eq := parse_ok(t, "−x = 7")
+	m, ok := find_kind(valid_moves(eq), .Multiply_Both)
+	testing.expect(t, ok, "Multiply by −1 should be offered")
+	if !ok { return }
+	view := describe_move(eq, m)
+
+	expect_label(t, view.rule, "a = b  →  a × c = b × c")
+	expect_label(t, view.preview, "−x × −1 = 7 × −1")
+	expect_label(t, view.heading, "AFTER MULTIPLYING BY −1")
+	expect_label(t, explain_move(eq, m), "Multiplied both sides by −1.")
+}
+
+@(test)
+given_3x_equals_20_when_listing_moves_then_no_inexact_division_is_offered :: proc(t: ^testing.T) {
+	moves := valid_moves(parse_ok(t, "3x = 20"))
+	_, has_divide := find_kind(moves, .Divide_Both)
+	_, has_multiply := find_kind(moves, .Multiply_Both)
+
+	testing.expect(t, !has_divide, "20 ÷ 3 is not an integer")
+	testing.expect(t, !has_multiply, "multiply is only for a coefficient of −1")
+}
+
+@(test)
+given_2x_plus_4_equals_10_when_listing_moves_then_divide_waits_until_the_constant_is_moved :: proc(
+	t: ^testing.T,
+) {
+	expect_only_move(t, "2x + 4 = 10", .Subtract_From_Both, 4, "Subtract 4", "2x = 6")
+}
+
+// ---- selection narrows divide / multiply to the coefficient term -------------------
+
+@(test)
+given_3x_equals_21_when_each_token_is_selected_then_only_the_coefficient_and_variable_offer_divide :: proc(
+	t: ^testing.T,
+) {
+	eq := parse_ok(t, "3x = 21") // tokens: 3 x = 21
+	want := [4]bool{true, true, false, false}
+
+	for offers, i in want {
+		_, has_divide := find_kind(valid_moves(eq, i), .Divide_Both)
+		testing.expectf(t, has_divide == offers, "token %d: divide offered = %v", i, has_divide)
+	}
+}
+
+@(test)
+given_minus_x_equals_7_when_each_token_is_selected_then_only_the_variable_offers_multiply :: proc(
+	t: ^testing.T,
+) {
+	eq := parse_ok(t, "−x = 7") // tokens: − x = 7
+	want := [4]bool{false, true, false, false}
+
+	for offers, i in want {
+		_, has_multiply := find_kind(valid_moves(eq, i), .Multiply_Both)
+		testing.expectf(
+			t,
+			has_multiply == offers,
+			"token %d: multiply offered = %v",
+			i,
+			has_multiply,
+		)
+	}
+}
+
+@(test)
+given_3x_equals_21_when_the_constant_term_is_selected_then_divide_is_not_listed :: proc(
+	t: ^testing.T,
+) {
+	eq := parse_ok(t, "3x = 21")
+	tokens := tokenize(eq)
+
+	_, on_coefficient := find_kind(valid_moves(eq, tokens.items[0].term), .Divide_Both)
+	_, on_constant := find_kind(valid_moves(eq, tokens.items[3].term), .Divide_Both)
+
+	testing.expect(t, on_coefficient, "selecting 3x lists Divide by 3")
+	testing.expect(t, !on_constant, "selecting 21 must not list Divide by 3")
+}

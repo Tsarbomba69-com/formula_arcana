@@ -17,6 +17,7 @@ History_Entry :: struct {
 	equation: Equation,
 	title:    Label, // "Initial formula", "Distribute 3", "Combine constants"
 	note:     Label, // "Original equation from the codex.", "3(x − 4) becomes 3x − 12."
+	move:     Move, // the move that produced `equation`; meaningless for entry 0 (initial formula)
 }
 
 Workspace :: struct {
@@ -151,6 +152,7 @@ workspace_apply :: proc(w: ^Workspace) -> bool {
 		equation = after,
 		title    = view.action,
 		note     = explain_move(before, move),
+		move     = move,
 	}
 	w.entry_count += 1
 

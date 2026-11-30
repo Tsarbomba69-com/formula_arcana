@@ -280,7 +280,18 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 		if !alg_commute_chain_ordinal(eq, chain_root, m.target, &pair_index) { return eq^, false }
 		return eq^, alg_swap_commute_pair(eq, m.side, chain_root, pair_index)
 
-	case .Multiply_Both, .Apply_Function: return eq^, false // player requests go through apply_transformation
+	case .Apply_Function: return eq^, false
+
+	case .Multiply_Both:
+		// "ax = c" × k → "(a·k)x = c·k"; offered as "−x = c" × −1, which isolates x.
+		k := m.operand.coef
+		a, c: i64
+		for s in left.items[:left.count] { if s.kind == .Var { a += s.value } }
+		for s in right.items[:right.count] { if s.kind == .Const { c += s.value } }
+		left = {}
+		spec_push(&left, Spec{kind = .Var, value = a * k, name = name})
+		right = {}
+		spec_push(&right, Spec{kind = .Const, value = c * k})
 
 	case .Divide_Both:
 		a := m.operand.coef
@@ -325,36 +336,4 @@ alg_is_contextual_balance_move :: proc(eq: ^Equation, m: Move) -> bool {
 		return true
 	}
 	return false
-}
-
-// ============================================================================
-// Player-chosen transformations: performing them.
-// Unlike apply_move, nothing here checks the recommender (alg_all_moves).
-// Replaces apply_scalar_to_both / apply_add_to_both / apply_subtract_from_both.
-// ============================================================================
-
-// Applies `t` to BOTH complete sides. On error the result carries `eq` unchanged.
-apply_transformation :: proc(eq: Equation, t: Transformation) -> Transform_Result {
-	unimplemented()
-}
-
-// "Add 5 to both sides", "Subtract 4 from both sides", "Multiply both sides by 0",
-// "Divide both sides by 2", "Square both sides".
-transformation_title :: proc(t: Transformation) -> Label {
-	unimplemented()
-}
-
-// "equivalent", "not equivalent", "may introduce extra solutions".
-equivalence_name :: proc(e: Equivalence) -> string {
-	unimplemented()
-}
-
-// "" for Equivalent; otherwise a short player-facing warning, e.g. "Information was lost."
-equivalence_warning :: proc(e: Equivalence) -> string {
-	unimplemented()
-}
-
-// "" for .None; .Division_By_Zero -> "Division by zero is undefined."
-move_error_message :: proc(err: Move_Error) -> string {
-	unimplemented()
 }

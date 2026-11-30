@@ -65,6 +65,11 @@ load_font_from_file :: proc(
 	for r in 32 ..= 126 {
 		append(&codepoints, rune(r))
 	}
+	// Latin-1 supplement: × ÷ · « used by move chips, banners and rule cards
+	for r in 0xA0 ..= 0xFF {
+		append(&codepoints, rune(r))
+	}
+	append(&codepoints, '→') // U+2192, rule cards ("a = b  →  a × c = b × c")
 	// Star rating glyphs (supported by latinmodern-math.ttf)
 	append(&codepoints, '−') // U+2212 MINUS SIGN
 	append(&codepoints, '★') // U+2605

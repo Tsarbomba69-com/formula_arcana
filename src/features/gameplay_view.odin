@@ -319,16 +319,102 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	gp_draw_preview(v, p, solved)
 }
 
+// Every move animation is drawn on its own forward timeline: `a.elapsed` is
+// replaced by gameplay_animation_time, so a rewind needs no per-move code.
 gp_draw_formula_animation :: proc(v: ^Gp_View, box: shared.Rect) {
 	a := v.s.formula_animation
+	a.elapsed = gameplay_animation_time(a)
+	rewinding := a.playback == .Rewind
+	frame := box
+	if rewinding { frame.x += gp_rewind_jitter(a) }
+
 	switch payload in a.payload {
 	case Gameplay_No_Animation: return
-	case Gameplay_Magnet_Animation: gp_draw_magnet_animation(v, box, a, payload)
-	case Gameplay_Balance_Animation: gp_draw_balance_animation(v, box, a, payload)
-	case Gameplay_Swap_Animation: gp_draw_swap_animation(v, box, a, payload)
-	case Gameplay_Distribution_Animation: gp_draw_distribution_animation(v, box, a, payload)
+	case Gameplay_Magnet_Animation: gp_draw_magnet_animation(v, frame, a, payload)
+	case Gameplay_Balance_Animation: gp_draw_balance_animation(v, frame, a, payload)
+	case Gameplay_Scale_Animation: gp_draw_scale_animation(v, frame, a, payload)
+	case Gameplay_Swap_Animation: gp_draw_swap_animation(v, frame, a, payload)
+	case Gameplay_Distribution_Animation: gp_draw_distribution_animation(v, frame, a, payload)
 	}
-	return
+	if rewinding { gp_draw_rewind_overlay(v, box, a) }
+}
+
+// ---- Seams shared by every move animation ------------------------------------------
+
+// The banner a move shows while it plays forward. A rewind draws its own banner.
+gp_draw_animation_banner :: proc(v: ^Gp_View, box: shared.Rect, text: string) {
+	if v.s.formula_animation.playback == .Rewind { return }
+	gp_text(v, text, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, v.s.fonts.mono, .Center)
+}
+
+// A token that appears (presence 0 → 1) or vanishes (1 → 0) mid-animation. The
+// one place that decides HOW tokens come and go; today a fade in both playbacks.
+// (A rewind-only effect, e.g. melting, belongs here, keyed on playback.)
+gp_draw_transient_token :: proc(
+	v: ^Gp_View,
+	token: Token,
+	r: shared.Rect,
+	font_size: f32,
+	presence: f32,
+	draw_tile: bool,
+) {
+	alpha := u8(math.round(255 * clamp(presence, 0, 1)))
+	if alpha == 0 { return }
+	gp_draw_formula_token(v, token, r, font_size, alpha, draw_tile)
+}
+
+// ---- Rewind (undo) ---------------------------------------------------------------
+
+GP_REWIND_TINT :: shared.Color{70, 150, 220, 34}
+
+// Envelope that is 0 at both ends of the rewind and 1 in the middle.
+gp_rewind_envelope :: proc(a: Gameplay_Animation) -> f32 {
+	if a.duration <= 0 { return 0 }
+	return math.sin(clamp(a.elapsed / a.duration, 0, 1) * math.PI)
+}
+
+// A tape-like horizontal wobble while time runs backwards.
+gp_rewind_jitter :: proc(a: Gameplay_Animation) -> f32 {
+	return 1.6 * gp_rewind_envelope(a) * math.sin(a.elapsed * 70)
+}
+
+gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animation) {
+	s := v.s
+	envelope := gp_rewind_envelope(a)
+
+	// Cool tint over the whole formula box.
+	tint := GP_REWIND_TINT
+	tint[3] = u8(math.round(f32(tint[3]) * (0.4 + 0.6 * envelope)))
+	gp_fill(v, box, tint)
+
+	// Scanlines drifting upward: the "tape" running in reverse.
+	SCANLINES :: 4
+	for i in 0 ..< SCANLINES {
+		phase := math.mod(f32(i) / SCANLINES + (1 - a.elapsed / max(a.duration, 0.001)) * 1.5, 1)
+		line := GP_TEAL
+		line[3] = u8(math.round(60 * envelope))
+		gp_fill(v, {box.x + 2, box.y + 2 + phase * (box.h - 4), box.w - 4, 1}, line)
+	}
+
+	// Banner: « REWINDING · DIVIDE BY 3
+	caption := a.caption
+	title_buf: [LABEL_CAP]u8
+	title := gp_ascii_upper(label_str(&caption), title_buf[:])
+	banner_buf: [LABEL_CAP + 24]u8
+	banner := fmt.bprintf(banner_buf[:], "« REWINDING · %s", title)
+	if len(title) == 0 { banner = "« REWINDING" }
+	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+}
+
+// Upper-cases ASCII letters only, leaving UTF-8 sequences such as "−" intact.
+// The result aliases `buf`.
+gp_ascii_upper :: proc(text: string, buf: []u8) -> string {
+	n := min(len(text), len(buf))
+	for i in 0 ..< n {
+		c := text[i]
+		buf[i] = c >= 'a' && c <= 'z' ? c - 32 : c
+	}
+	return string(buf[:n])
 }
 
 gp_draw_distribution_animation :: proc(
@@ -339,7 +425,6 @@ gp_draw_distribution_animation :: proc(
 ) {
 	s := v.s
 	pass_time := f32(payload.target_count) * GP_DISTRIBUTION_PASS_DURATION
-	center_x := box.x + box.w / 2
 
 	if a.elapsed < pass_time {
 		stage := int(a.elapsed / GP_DISTRIBUTION_PASS_DURATION)
@@ -347,7 +432,7 @@ gp_draw_distribution_animation :: proc(
 		stage_elapsed := a.elapsed - f32(stage) * GP_DISTRIBUTION_PASS_DURATION
 		stage_progress := clamp(stage_elapsed / GP_DISTRIBUTION_PASS_DURATION, 0, 1)
 		target_index := payload.target_indices[stage]
-		gp_draw_distribution_source(v, box, payload.source_tokens, target_index, 255)
+		gp_draw_distribution_source(v, box, payload.source_tokens, target_index, 1)
 
 		label_buf: [32]u8
 		label := fmt.bprintf(
@@ -356,7 +441,7 @@ gp_draw_distribution_animation :: proc(
 			stage + 1,
 			payload.target_count,
 		)
-		gp_text(v, label, center_x, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+		gp_draw_animation_banner(v, box, label)
 
 		source_rect := gp_formula_tile_rect(
 			box,
@@ -381,9 +466,8 @@ gp_draw_distribution_animation :: proc(
 	}
 
 	settle_progress := clamp((a.elapsed - pass_time) / GP_DISTRIBUTION_SETTLE_DURATION, 0, 1)
-	old_alpha := u8(math.round(255 * (1 - settle_progress)))
-	gp_draw_distribution_source(v, box, payload.source_tokens, -1, old_alpha)
-	gp_text(v, "DISTRIBUTED", center_x, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 1 - settle_progress)
+	gp_draw_animation_banner(v, box, "DISTRIBUTED")
 }
 
 gp_draw_distribution_source :: proc(
@@ -391,16 +475,16 @@ gp_draw_distribution_source :: proc(
 	box: shared.Rect,
 	tokens: Token_List,
 	highlight_index: int,
-	alpha: u8,
+	presence: f32,
 ) {
 	for i in 0 ..< tokens.count {
 		r := gp_formula_tile_rect(box, tokens.count, i)
-		gp_draw_formula_token(
+		gp_draw_transient_token(
 			v,
 			tokens.items[i],
 			r,
 			gp_formula_font_size(box, tokens.count),
-			alpha,
+			presence,
 			true,
 		)
 		if i == highlight_index { gp_outline(v, r, 2, GP_TEAL) }
@@ -455,13 +539,12 @@ gp_draw_magnet_animation :: proc(
 	a: Gameplay_Animation,
 	payload: Gameplay_Magnet_Animation,
 ) {
-	s := v.s
 	progress := clamp(a.elapsed / a.duration, 0, 1)
 	src_font := gp_formula_font_size(box, payload.source_tokens.count)
 	res_font := gp_formula_font_size(box, payload.result_tokens.count)
 
 	// Draw base source formula cleanly.
-	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 255)
+	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 1)
 
 	// Subtle destination outlines where tokens are landing.
 	ghost_alpha := u8(math.round(35 + progress * 85))
@@ -494,10 +577,9 @@ gp_draw_magnet_animation :: proc(
 		eased := 1 - math.pow(1 - local, 3)
 
 		// Fade out the old token in place as the moving tile takes over.
-		remaining_alpha := u8(math.round(255 * (1 - eased)))
 		old_token := payload.source_tokens.items[source_index]
 		gp_fill(v, from, {5, 16, 24, 255})
-		gp_draw_formula_token(v, old_token, from, src_font, remaining_alpha, true)
+		gp_draw_transient_token(v, old_token, from, src_font, 1 - eased, true)
 
 		// Interpolate tile dimensions and font size smoothly into the destination slot.
 		cur_w := from.w + (to.w - from.w) * eased
@@ -514,16 +596,7 @@ gp_draw_magnet_animation :: proc(
 		gp_outline(v, chip, 1.5, GP_TEAL)
 	}
 
-	gp_text(
-		v,
-		"PULLING TOKENS INTO PLACE",
-		box.x + box.w / 2,
-		box.y + 14,
-		9,
-		GP_TEAL,
-		s.fonts.mono,
-		.Center,
-	)
+	gp_draw_animation_banner(v, box, "PULLING TOKENS INTO PLACE")
 }
 
 // Bounding rect of tokens [lo, hi] laid out in a formula of `count` tiles.
@@ -584,7 +657,7 @@ gp_draw_balance_animation :: proc(
 	src, res := &p.source_tokens, &p.result_tokens
 	src_font := gp_formula_font_size(box, src.count)
 	res_font := gp_formula_font_size(box, res.count)
-	smooth :: proc(t: f32) -> f32 {return t * t * (3 - 2 * t)}
+	smooth :: proc(t: f32) -> f32 { return t * t * (3 - 2 * t) }
 
 	// Timeline: chips drop in, settle onto their landing spot, hit, then the
 	// formula reflows into the simplified result.
@@ -601,14 +674,12 @@ gp_draw_balance_animation :: proc(
 		token := src.items[i]
 		from := gp_formula_tile_rect(box, src.count, i)
 		if p.cancelled[i] {
-			alpha := u8(math.round(255 * (1 - impact)))
-			if alpha > 0 { gp_draw_formula_token(v, token, from, src_font, alpha, true) }
+			gp_draw_transient_token(v, token, from, src_font, 1 - impact, true)
 			continue
 		}
 		dest := p.source_to_result[i]
 		if dest < 0 {
-			alpha := u8(math.round(255 * (1 - reflow)))
-			if alpha > 0 { gp_draw_formula_token(v, token, from, src_font, alpha, true) }
+			gp_draw_transient_token(v, token, from, src_font, 1 - reflow, true)
 			continue
 		}
 		to := gp_formula_tile_rect(box, res.count, dest)
@@ -617,8 +688,13 @@ gp_draw_balance_animation :: proc(
 	for j in 0 ..< res.count {
 		if p.result_matched[j] || reflow <= 0 { continue }
 		r := gp_formula_tile_rect(box, res.count, j)
-		gp_draw_formula_token(v, res.items[j], r, res_font, u8(math.round(255 * reflow)), true)
-		gp_outline(v, r, 1.5, {GP_TEAL[0], GP_TEAL[1], GP_TEAL[2], u8(math.round(140 * (1 - reflow)))})
+		gp_draw_transient_token(v, res.items[j], r, res_font, reflow, true)
+		gp_outline(
+			v,
+			r,
+			1.5,
+			{GP_TEAL[0], GP_TEAL[1], GP_TEAL[2], u8(math.round(140 * (1 - reflow)))},
+		)
 	}
 
 	// The equals sign pulses while the same operation lands on both sides.
@@ -712,7 +788,165 @@ gp_draw_balance_animation :: proc(
 	} else {
 		label = p.cancels ? "CANCELLED · SIMPLIFYING" : "BOTH SIDES BALANCED"
 	}
-	gp_text(v, label, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+	gp_draw_animation_banner(v, box, label)
+}
+
+gp_draw_scale_animation :: proc(
+	v: ^Gp_View,
+	box: shared.Rect,
+	a: Gameplay_Animation,
+	payload: Gameplay_Scale_Animation,
+) {
+	s := v.s
+	p := payload
+	progress := clamp(a.elapsed / a.duration, 0, 1)
+	src, res := &p.source_tokens, &p.result_tokens
+	src_font := gp_formula_font_size(box, src.count)
+	res_font := gp_formula_font_size(box, res.count)
+	smooth :: proc(t: f32) -> f32 { return t * t * (3 - 2 * t) }
+
+	// Timeline: chips rise beneath each side (a fraction bar draws for ÷), press
+	// into the coefficient and the value, then the formula reflows into x = c'.
+	ATTACH :: f32(0.3)
+	MEET :: f32(0.52)
+	IMPACT :: f32(0.66)
+	REFLOW :: f32(0.62)
+
+	attach := smooth(clamp(progress / ATTACH, 0, 1))
+	meet := smooth(clamp((progress - ATTACH) / (MEET - ATTACH), 0, 1))
+	impact := clamp((progress - MEET) / (IMPACT - MEET), 0, 1)
+	reflow := smooth(clamp((progress - REFLOW) / (1 - REFLOW), 0, 1))
+
+	// Landing spots: the coefficient (or x when there is none) and the right value.
+	src_eq := gp_token_index_of(src, "=")
+	coef_lo, coef_hi := -1, -1
+	for i in 0 ..< src.count {
+		if !p.cancelled[i] { continue }
+		if coef_lo < 0 { coef_lo = i }
+		coef_hi = i
+	}
+	left_target :=
+		coef_lo >= 0 ? gp_tile_span(box, src.count, coef_lo, coef_hi) : gp_tile_span(box, src.count, 0, max(src_eq - 1, 0))
+	left_side := gp_tile_span(box, src.count, 0, max(src_eq - 1, 0))
+	right_side := gp_tile_span(box, src.count, p.value_lo, p.value_hi)
+
+	// Formula tokens.
+	for i in 0 ..< src.count {
+		token := src.items[i]
+		from := gp_formula_tile_rect(box, src.count, i)
+		if p.cancelled[i] {
+			gp_draw_transient_token(v, token, from, src_font, 1 - impact, true)
+			continue
+		}
+		dest := p.source_to_result[i]
+		if dest < 0 {
+			gp_draw_transient_token(v, token, from, src_font, 1 - max(impact, reflow), true)
+			continue
+		}
+		to := gp_formula_tile_rect(box, res.count, dest)
+		gp_draw_reflow_token(v, token, from, to, src_font, res_font, reflow)
+	}
+	if reflow > 0 {
+		for j in p.result_lo ..= p.result_hi {
+			r := gp_formula_tile_rect(box, res.count, j)
+			gp_draw_transient_token(v, res.items[j], r, res_font, reflow, true)
+			gp_outline(
+				v,
+				r,
+				1.5,
+				{GP_TEAL[0], GP_TEAL[1], GP_TEAL[2], u8(math.round(140 * (1 - reflow)))},
+			)
+		}
+	}
+
+	// The equals sign pulses while the same factor lands on both sides.
+	if progress < IMPACT && src_eq >= 0 {
+		pulse := 0.5 + 0.5 * math.sin(progress * 4 * math.PI)
+		c := GP_TEAL
+		c[3] = u8(math.round(90 + 140 * pulse))
+		gp_outline(v, gp_formula_tile_rect(box, src.count, src_eq), 2, c)
+	}
+
+	// Factor chips, one per side.
+	chip_buf: [24]u8
+	op := p.dividing ? "÷" : "×"
+	chip_text: string
+	if p.factor < 0 {
+		chip_text = fmt.bprintf(chip_buf[:], "%s−%d", op, -p.factor)
+	} else {
+		chip_text = fmt.bprintf(chip_buf[:], "%s%d", op, p.factor)
+	}
+	tile_w := gp_formula_tile_width(box, src.count)
+	chip_h := GP_TILE_H * 0.62
+	chip_font := src_font * 0.85
+	for side in Side {
+		whole := side == .Left ? left_side : right_side
+		target := side == .Left ? left_target : right_side
+		cx := whole.x + whole.w / 2
+		below := whole.y + whole.h + chip_h * 0.75
+
+		if progress < IMPACT {
+			// Rise in under the side, then slide onto the coefficient / value.
+			tx := target.x + target.w / 2
+			ty := target.y + target.h / 2
+			start := below + chip_h * 0.9
+			x := cx + (tx - cx) * meet
+			y := start + (below - start) * attach
+			y = y + (ty - y) * meet
+			alpha := attach * (1 - impact)
+			w := max(tile_w * 1.5, target.w * 0.8) * (1 - 0.35 * impact)
+			h := chip_h * (1 - 0.35 * impact)
+			fill := GP_TILE_CONST
+			fill[3] = u8(math.round(255 * alpha))
+			border := GP_TEAL
+			border[3] = fill[3]
+			text := GP_AMBER
+			text[3] = fill[3]
+
+			// ÷ reads as a fraction: a bar spans the side until the chip lifts off.
+			if p.dividing && meet < 1 {
+				bar := GP_TEAL
+				bar[3] = u8(math.round(220 * attach * (1 - meet)))
+				gp_fill(v, {whole.x, whole.y + whole.h + 4, whole.w * attach, 2}, bar)
+			}
+			gp_box(v, {x - w / 2, y - h / 2, w, h}, fill, border, 1.5)
+			gp_text(v, chip_text, x, y, chip_font, text, s.fonts.math, .Center)
+		}
+
+		// Impact: the coefficient collapses to 1 on the left; the value transforms on the right.
+		if progress >= MEET && progress < 0.85 {
+			t := clamp((progress - MEET) / (0.85 - MEET), 0, 1)
+			ring := side == .Left ? GP_AMBER : GP_TEAL
+			ring[3] = u8(math.round(220 * (1 - t)))
+			gp_outline(v, gp_rect_grow(target, 2 + 14 * t), 2, ring)
+			if side == .Left && coef_lo >= 0 {
+				one := GP_AMBER
+				one[3] = u8(math.round(255 * math.sin(t * math.PI)))
+				lx, ly := target.x + target.w / 2, target.y + target.h / 2
+				gp_text(
+					v,
+					"1",
+					lx,
+					ly - GP_TILE_H * 0.15 * t,
+					src_font,
+					one,
+					s.fonts.math,
+					.Center,
+				)
+			}
+		}
+	}
+
+	label_buf: [48]u8
+	label: string
+	amount := chip_text[len(op):]
+	if progress < REFLOW {
+		verb := p.dividing ? "DIVIDING" : "MULTIPLYING"
+		label = fmt.bprintf(label_buf[:], "%s BOTH SIDES BY %s", verb, amount)
+	} else {
+		label = "COEFFICIENT CLEARED · ISOLATING"
+	}
+	gp_draw_animation_banner(v, box, label)
 }
 
 gp_token_is_magnetic_destination :: proc(a: Gameplay_Magnet_Animation, index: int) -> bool {
@@ -741,7 +975,6 @@ gp_draw_swap_animation :: proc(
 	a: Gameplay_Animation,
 	payload: Gameplay_Swap_Animation,
 ) {
-	s := v.s
 	progress := clamp(a.elapsed / a.duration, 0, 1)
 	eased := progress * progress * (3 - 2 * progress)
 	theta := eased * math.PI
@@ -792,16 +1025,7 @@ gp_draw_swap_animation :: proc(
 				font,
 			)
 		}
-		gp_text(
-			v,
-			"SWAPPING TERMS",
-			box.x + box.w / 2,
-			box.y + 14,
-			9,
-			GP_TEAL,
-			s.fonts.mono,
-			.Center,
-		)
+		gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 		return
 	}
 	if payload.swap_minus_with_b {
@@ -840,12 +1064,12 @@ gp_draw_swap_animation :: proc(
 
 		// The new plus has no source token; fade it in at its slot.
 		if result_plus < result_count {
-			gp_draw_formula_token(
+			gp_draw_transient_token(
 				v,
 				payload.result_tokens.items[result_plus],
 				gp_formula_tile_rect(box, result_count, result_plus),
 				result_font,
-				u8(math.round(255 * eased)),
+				eased,
 				true,
 			)
 		}
@@ -881,16 +1105,7 @@ gp_draw_swap_animation :: proc(
 				eased,
 			)
 		}
-		gp_text(
-			v,
-			"SWAPPING TERMS",
-			box.x + box.w / 2,
-			box.y + 14,
-			9,
-			GP_TEAL,
-			s.fonts.mono,
-			.Center,
-		)
+		gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 		return
 	}
 	if payload.swap_signed {
@@ -976,24 +1191,15 @@ gp_draw_swap_animation :: proc(
 		// The source plus has no matching token in `A − B`; fade it as the
 		// signed term's minus sign takes the operator's destination.
 		plus_rect := gp_formula_tile_rect(box, count, op)
-		gp_draw_formula_token(
+		gp_draw_transient_token(
 			v,
 			payload.source_tokens.items[op],
 			plus_rect,
 			font,
-			u8(math.round(255 * (1 - eased))),
+			1 - eased,
 			true,
 		)
-		gp_text(
-			v,
-			"SWAPPING TERMS",
-			box.x + box.w / 2,
-			box.y + 14,
-			9,
-			GP_TEAL,
-			s.fonts.mono,
-			.Center,
-		)
+		gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 		return
 	}
 
@@ -1033,7 +1239,7 @@ gp_draw_swap_animation :: proc(
 		gp_draw_swap_token(v, payload.source_tokens.items[a_lo + k], from, to, theta, cap, font)
 	}
 
-	gp_text(v, "SWAPPING TERMS", box.x + box.w / 2, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+	gp_draw_animation_banner(v, box, "SWAPPING TERMS")
 }
 
 gp_draw_swap_token :: proc(

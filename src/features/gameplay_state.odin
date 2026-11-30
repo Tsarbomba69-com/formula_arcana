@@ -54,6 +54,30 @@ PUZZLES: [20]Puzzle = {
 		completion_rule = "x alone on the left, equal to a number.",
 	},
 	{
+		// Path: Distribute → Combine → Subtract 2x → Add 2 → 3x = 18 → Divide by 3.
+		title           = "CLEAR THE COEFFICIENT",
+		brief           = "Preserve equivalence. Divide away what binds the unknown.",
+		category        = "ALGEBRA",
+		start           = "5(x − 1) + 3 = 2x + 16",
+		goal            = "x = 6",
+		rating          = 2,
+		objective       = "ISOLATE THE UNKNOWN",
+		rule            = "One variable. One value. No extra terms.",
+		completion_rule = "x alone on the left, equal to a number.",
+	},
+	{
+		// Path: Distribute → Combine like terms → Subtract 6 → −x = 5 → Multiply by −1.
+		title           = "FLIP THE SIGN",
+		brief           = "Preserve equivalence. A negative unknown is not yet free.",
+		category        = "ALGEBRA",
+		start           = "3(2 − x) + 2x = 11",
+		goal            = "x = −5",
+		rating          = 2,
+		objective       = "ISOLATE THE UNKNOWN",
+		rule            = "One variable. One value. No extra terms.",
+		completion_rule = "x alone on the left, equal to a number.",
+	},
+	{
 		title = "MULTIPLICATIVE IDENTITY",
 		goal = "x * 1 = x",
 		rating = 1,
@@ -172,20 +196,6 @@ PUZZLES: [20]Puzzle = {
 		available_transforms = {"Exponent rules", ""},
 		transform_count = 1,
 	},
-	{
-		title = "LOG OF BASE",
-		goal = "log_a(a) = 1",
-		rating = 3,
-		available_transforms = {"Logarithm identity", ""},
-		transform_count = 1,
-	},
-	{
-		title = "NEGATIVE POWER",
-		goal = "x^-1 = 1/x",
-		rating = 1,
-		available_transforms = {"Negative exponent", ""},
-		transform_count = 1,
-	},
 }
 
 FIRST_PUZZLE: Puzzle = PUZZLES[0]
@@ -257,26 +267,64 @@ Gameplay_Balance_Animation :: struct {
 	result_matched:     [MAX_TOKENS]bool, // result tokens that come from a source token
 }
 
+// Divide / Multiply both sides on "ax = c": a "÷a" / "×−1" chip attaches beneath
+// each side, annihilates the coefficient (and its sign) on the left, merges into
+// the constant on the right (c → c/a), then the formula reflows into "x = …".
+Gameplay_Scale_Animation :: struct {
+	source_tokens:        Token_List,
+	result_tokens:        Token_List,
+	dividing:             bool, // chip reads "÷a" (true) or "×k"
+	factor:               i64,
+	cancelled:            [MAX_TOKENS]bool, // coefficient tokens (sign and number) cleared by the chip
+	source_to_result:     [MAX_TOKENS]int, // result slot for x and =; -1 for everything else
+	value_lo, value_hi:   int, // source tokens of the right-hand value (c)
+	result_lo, result_hi: int, // result tokens of the new value (c/a or c·k)
+}
+
 Gameplay_Animation_Payload :: union {
 	Gameplay_No_Animation,
 	Gameplay_Distribution_Animation,
 	Gameplay_Magnet_Animation,
 	Gameplay_Balance_Animation,
+	Gameplay_Scale_Animation,
 	Gameplay_Swap_Animation, // Commute: term A and term B orbit into each other's slot
 }
 
+// Forward plays a move; Rewind plays the same move backwards on undo.
+// Draw code never flips time itself: it reads gameplay_animation_time.
+Gameplay_Playback :: enum {
+	Forward,
+	Rewind,
+}
+
 Gameplay_Animation :: struct {
-	elapsed:  f32,
-	duration: f32,
-	source:   Equation,
-	result:   Equation,
+	elapsed:  f32, // playback clock: 0 → duration, advanced at gameplay_playback_rate
+	duration: f32, // length of the move's own timeline, in seconds at forward speed
+	source:   Equation, // always the move's "before", whatever the playback
+	result:   Equation, // always the move's "after"
 	payload:  Gameplay_Animation_Payload,
+	playback: Gameplay_Playback,
+	caption:  Label, // Rewind: the undone step's title, e.g. "Divide by 3"
+}
+
+// Rewinds replay a move the player already watched, so they run faster.
+GP_REWIND_RATE :: f32(1.75)
+
+gameplay_playback_rate :: proc(playback: Gameplay_Playback) -> f32 {
+	return playback == .Rewind ? GP_REWIND_RATE : 1
+}
+
+// Position on the move's own timeline (0 = before the move, duration = after it).
+gameplay_animation_time :: proc(a: Gameplay_Animation) -> f32 {
+	t := clamp(a.elapsed, 0, a.duration)
+	return a.playback == .Rewind ? a.duration - t : t
 }
 
 GP_DISTRIBUTION_PASS_DURATION :: f32(0.52)
 GP_DISTRIBUTION_SETTLE_DURATION :: f32(0.24)
 GP_SWAP_DURATION :: f32(0.9)
 GP_BALANCE_DURATION :: f32(1.6)
+GP_SCALE_DURATION :: f32(1.5)
 
 Gameplay_State :: struct {
 	puzzle:            Puzzle,
@@ -385,7 +433,8 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 					dt := max(input.dt, 0)
 					if !workspace_solved(&s.workspace) { s.elapsed += dt }
 					if s.formula_animation.duration > 0 {
-						s.formula_animation.elapsed += dt
+						s.formula_animation.elapsed +=
+							dt * gameplay_playback_rate(s.formula_animation.playback)
 						if s.formula_animation.elapsed >= s.formula_animation.duration {
 							s.formula_animation = {}
 						}
@@ -394,10 +443,7 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 		case shared.Key_Input: switch input.key {
 				case .Back: return core.Go_Level_Select{difficulty = .Normal}
 				case .Pause: s.paused = !s.paused
-				case .Undo: if !s.paused {
-							s.formula_animation = {}
-							if workspace_undo(&s.workspace) { gameplay_rebuild(s) }
-						}
+				case .Undo: if !s.paused { _ = gameplay_undo(s) }
 				case .Up:
 					workspace_step_selection(&s.workspace, -1)
 					gameplay_rebuild(s)
@@ -498,9 +544,7 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
 	}
 	switch node {
 	case s.apply_node: _ = gameplay_apply_selected(s)
-	case s.undo_node:
-		s.formula_animation = {}
-		if workspace_undo(&s.workspace) { gameplay_rebuild(s) }
+	case s.undo_node: _ = gameplay_undo(s)
 	case s.restart_node:
 		s.formula_animation = {}
 		workspace_restart(&s.workspace); s.elapsed = 0; gameplay_rebuild(s)
@@ -515,49 +559,81 @@ gameplay_apply_selected :: proc(s: ^Gameplay_State) -> bool {
 	move := s.workspace.moves.items[s.workspace.selected_move]
 	s.formula_animation = {}
 	if !workspace_apply(&s.workspace) { return false }
-	animation := Gameplay_Animation {
-		source = before,
-		result = workspace_current(&s.workspace),
-	}
-	if move.kind == .Distribute {
-		distribution := Gameplay_Distribution_Animation {
-			multiplier_index = -1,
-		}
-		gameplay_prepare_formula_animation(&distribution, before, move)
-		if distribution.target_count > 0 {
-			animation.duration =
-				f32(distribution.target_count) * GP_DISTRIBUTION_PASS_DURATION +
-				GP_DISTRIBUTION_SETTLE_DURATION
-			animation.payload = distribution
-			s.formula_animation = animation
-		}
-	} else if move.kind == .Add_To_Both || move.kind == .Subtract_From_Both {
-		balance: Gameplay_Balance_Animation
-		if gameplay_prepare_balance_animation(&balance, before, animation.result, move) {
-			animation.duration = GP_BALANCE_DURATION
-			animation.payload = balance
-			s.formula_animation = animation
-		}
-	} else if move.kind == .Combine_Constants || move.kind == .Combine_Like_Terms {
-		magnet: Gameplay_Magnet_Animation
-		gameplay_prepare_magnet_animation(&magnet, before, animation.result, move)
-		if magnet.pair_count > 0 {
-			animation.duration = 0.72
-			animation.payload = magnet
-			s.formula_animation = animation
-		}
-	} else if move.kind == .Commute {
-		swap: Gameplay_Swap_Animation
-		gameplay_prepare_swap_animation(&swap, before, animation.result)
-		if swap.swap_a_len > 0 {
-			animation.duration = GP_SWAP_DURATION
-			animation.payload = swap
-			s.formula_animation = animation
-		}
+	if animation, ok := gameplay_move_animation(before, workspace_current(&s.workspace), move);
+	   ok {
+		s.formula_animation = animation
 	}
 	s.history_scroll_y = gp_history_scroll_max(s)
 	gameplay_rebuild(s)
 	return true
+}
+
+// Undo pops the last step and rewinds that step's own animation: the formula is
+// already back to the earlier step while the tiles travel back to it.
+// A rewind already playing is replaced, so repeated presses stay responsive.
+gameplay_undo :: proc(s: ^Gameplay_State) -> bool {
+	w := &s.workspace
+	if w.entry_count <= 1 { return false }
+	undone := w.entries[w.entry_count - 1]
+	before := w.entries[w.entry_count - 2].equation
+	s.formula_animation = {}
+	if !workspace_undo(w) { return false }
+	if animation, ok := gameplay_move_animation(before, undone.equation, undone.move); ok {
+		animation.playback = .Rewind
+		animation.caption = undone.title
+		s.formula_animation = animation
+	}
+	gameplay_rebuild(s)
+	return true
+}
+
+// The animation for `move` taking `before` to `after`, played forward. Apply and
+// undo both build from here, so every move animation can also be rewound.
+gameplay_move_animation :: proc(
+	before, after: Equation,
+	move: Move,
+) -> (
+	animation: Gameplay_Animation,
+	ok: bool,
+) {
+	animation.source = before
+	animation.result = after
+	#partial switch move.kind {
+	case .Distribute:
+		distribution := Gameplay_Distribution_Animation {
+			multiplier_index = -1,
+		}
+		gameplay_prepare_formula_animation(&distribution, before, move)
+		if distribution.target_count == 0 { return }
+		animation.duration =
+			f32(distribution.target_count) * GP_DISTRIBUTION_PASS_DURATION +
+			GP_DISTRIBUTION_SETTLE_DURATION
+		animation.payload = distribution
+	case .Add_To_Both, .Subtract_From_Both:
+		balance: Gameplay_Balance_Animation
+		if !gameplay_prepare_balance_animation(&balance, before, after, move) { return }
+		animation.duration = GP_BALANCE_DURATION
+		animation.payload = balance
+	case .Divide_Both, .Multiply_Both:
+		scale: Gameplay_Scale_Animation
+		if !gameplay_prepare_scale_animation(&scale, before, after, move) { return }
+		animation.duration = GP_SCALE_DURATION
+		animation.payload = scale
+	case .Combine_Constants, .Combine_Like_Terms:
+		magnet: Gameplay_Magnet_Animation
+		gameplay_prepare_magnet_animation(&magnet, before, after, move)
+		if magnet.pair_count == 0 { return }
+		animation.duration = 0.72
+		animation.payload = magnet
+	case .Commute:
+		swap: Gameplay_Swap_Animation
+		gameplay_prepare_swap_animation(&swap, before, after)
+		if swap.swap_a_len == 0 { return }
+		animation.duration = GP_SWAP_DURATION
+		animation.payload = swap
+	case: return
+	}
+	return animation, true
 }
 
 gameplay_prepare_formula_animation :: proc(
@@ -647,10 +723,7 @@ gp_token_index_of :: proc(tokens: ^Token_List, text: string) -> int {
 // Longest common subsequence between the source (minus `skip`) and the result,
 // so unchanged tokens can glide to their new slot while the rest fades.
 // Returns how many source tokens were matched.
-gp_balance_align :: proc(
-	animation: ^Gameplay_Balance_Animation,
-	skip: ^[MAX_TOKENS]bool,
-) -> int {
+gp_balance_align :: proc(animation: ^Gameplay_Balance_Animation, skip: ^[MAX_TOKENS]bool) -> int {
 	src, res := &animation.source_tokens, &animation.result_tokens
 	n, m := src.count, res.count
 	dp: [MAX_TOKENS + 1][MAX_TOKENS + 1]int
@@ -667,7 +740,9 @@ gp_balance_align :: proc(
 	for j in 0 ..< m { animation.result_matched[j] = false }
 	i, j := 0, 0
 	for i < n && j < m {
-		if !skip[i] && gp_token_same(src.items[i], res.items[j]) && dp[i][j] == dp[i + 1][j + 1] + 1 {
+		if !skip[i] &&
+		   gp_token_same(src.items[i], res.items[j]) &&
+		   dp[i][j] == dp[i + 1][j + 1] + 1 {
 			animation.source_to_result[i] = j
 			animation.result_matched[j] = true
 			i += 1
@@ -751,6 +826,38 @@ gameplay_prepare_balance_animation :: proc(
 
 	gp_balance_align(animation, &animation.cancelled)
 	return true
+}
+
+// Maps "ax = c" → "x = c'": the tokens before x on the left are the coefficient
+// (a number and/or a leading minus); x and = keep a counterpart, the right-hand
+// value is replaced. False (no animation) for any other shape.
+gameplay_prepare_scale_animation :: proc(
+	animation: ^Gameplay_Scale_Animation,
+	source, result: Equation,
+	move: Move,
+) -> bool {
+	animation.source_tokens = tokenize(source)
+	animation.result_tokens = tokenize(result)
+	src, res := &animation.source_tokens, &animation.result_tokens
+	animation.dividing = move.kind == .Divide_Both
+	animation.factor = move.operand.coef
+	for i in 0 ..< MAX_TOKENS { animation.source_to_result[i] = -1 }
+
+	src_eq := gp_token_index_of(src, "=")
+	res_eq := gp_token_index_of(res, "=")
+	if src_eq < 1 || res_eq < 1 { return false }
+
+	src_var, res_var := -1, -1
+	for i in 0 ..< src_eq { if src.items[i].kind == .Variable { src_var = i } }
+	for j in 0 ..< res_eq { if res.items[j].kind == .Variable { res_var = j } }
+	if src_var < 0 || res_var < 0 { return false }
+
+	for i in 0 ..< src_var { animation.cancelled[i] = true }
+	animation.source_to_result[src_var] = res_var
+	animation.source_to_result[src_eq] = res_eq
+	animation.value_lo, animation.value_hi = src_eq + 1, src.count - 1
+	animation.result_lo, animation.result_hi = res_eq + 1, res.count - 1
+	return animation.value_lo <= animation.value_hi && animation.result_lo <= animation.result_hi
 }
 
 gp_token_same :: proc(a, b: Token) -> bool {

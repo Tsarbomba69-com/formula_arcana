@@ -971,3 +971,249 @@ given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_can
 	testing.expect(t, anim.source_to_result[3] >= 0, "3 glides to its new slot")
 	testing.expect_value(t, anim.source_to_result[11], -1) // 17 fades as 29 appears
 }
+
+// ============================================================================
+// Feature: scale (divide / multiply both sides) animation
+//   Rule: on "ax = c", a "÷a" / "×−1" chip attaches beneath each side. On the
+//         left it annihilates the coefficient (and its sign); on the right it
+//         merges into the constant, which becomes c/a. x and = glide into place.
+// ============================================================================
+
+@(private = "file")
+gp_prepare_scale :: proc(
+	t: ^testing.T,
+	src: string,
+	kind: Move_Kind,
+	loc := #caller_location,
+) -> (
+	anim: Gameplay_Scale_Animation,
+	ok: bool,
+) {
+	source, err := parse_equation(src)
+	testing.expect_value(t, err, Parse_Error.None, loc)
+	moves := valid_moves(source)
+	testing.expect(t, moves.count == 1 && moves.items[0].kind == kind, "one scale move", loc = loc)
+	if moves.count != 1 { return }
+	result, applied := apply_move(source, moves.items[0])
+	testing.expect(t, applied, "the scale move should apply", loc = loc)
+	ok = gameplay_prepare_scale_animation(&anim, source, result, moves.items[0])
+	testing.expect(t, ok, "the scale animation should be prepared", loc = loc)
+	return
+}
+
+@(test)
+given_3x_equals_18_when_dividing_by_3_then_the_coefficient_cancels_and_18_becomes_6 :: proc(
+	t: ^testing.T,
+) {
+	anim, ok := gp_prepare_scale(t, "3x = 18", .Divide_Both)
+	if !ok { return }
+	// source: 3 x = 18      result: x = 6
+	testing.expect(t, anim.dividing, "the chip reads ÷")
+	testing.expect_value(t, anim.factor, 3)
+	testing.expect(t, anim.cancelled[0], "the 3 is cleared by the chip")
+	testing.expect(t, !anim.cancelled[1] && !anim.cancelled[2], "x and = survive")
+	testing.expect_value(t, anim.source_to_result[1], 0) // x glides
+	testing.expect_value(t, anim.source_to_result[2], 1) // = glides
+	testing.expect_value(t, anim.value_lo, 3)
+	testing.expect_value(t, anim.value_hi, 3)
+	testing.expect_value(t, anim.result_lo, 2)
+	testing.expect_value(t, anim.result_hi, 2)
+	testing.expect_value(t, anim.source_to_result[3], -1) // 18 morphs into 6
+}
+
+@(test)
+given_minus_3x_equals_12_when_dividing_by_minus_3_then_the_sign_and_coefficient_cancel_together :: proc(
+	t: ^testing.T,
+) {
+	anim, ok := gp_prepare_scale(t, "−3x = 12", .Divide_Both)
+	if !ok { return }
+	// source: − 3 x = 12    result: x = − 4
+	testing.expect_value(t, anim.factor, -3)
+	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "−3 is cleared as one coefficient")
+	testing.expect_value(t, anim.source_to_result[2], 0)
+	testing.expect_value(t, anim.value_lo, 4)
+	testing.expect_value(t, anim.value_hi, 4)
+	testing.expect_value(t, anim.result_lo, 2) // the new value is "−4": two tiles
+	testing.expect_value(t, anim.result_hi, 3)
+}
+
+@(test)
+given_minus_x_equals_5_when_multiplying_by_minus_1_then_the_sign_cancels_and_5_becomes_minus_5 :: proc(
+	t: ^testing.T,
+) {
+	anim, ok := gp_prepare_scale(t, "−x = 5", .Multiply_Both)
+	if !ok { return }
+	// source: − x = 5       result: x = − 5
+	testing.expect(t, !anim.dividing, "the chip reads ×")
+	testing.expect_value(t, anim.factor, -1)
+	testing.expect(t, anim.cancelled[0], "the leading minus is the coefficient −1")
+	testing.expect(t, !anim.cancelled[1], "x survives")
+	testing.expect_value(t, anim.source_to_result[1], 0)
+	testing.expect_value(t, anim.value_lo, 3)
+	testing.expect_value(t, anim.value_hi, 3)
+	testing.expect_value(t, anim.result_lo, 2)
+	testing.expect_value(t, anim.result_hi, 3)
+}
+
+@(test)
+given_3x_equals_18_on_screen_when_divide_is_applied_then_the_scale_animation_plays_and_settles :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	puzzle := gp_puzzle()
+	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	state := init_gameplay(&ctx, puzzle, gp_run())
+
+	_ = gp_click(&state, state.tile_nodes[0]) // the 3 of 3x
+	_ = gp_key(&state, .Confirm)
+
+	_, is_scale := state.formula_animation.payload.(Gameplay_Scale_Animation)
+	testing.expect(t, is_scale, "Divide by 3 plays the scale animation")
+	testing.expect_value(t, state.formula_animation.duration, GP_SCALE_DURATION)
+
+	capture: Gameplay_Test_Capture
+	gp_tick(&state, GP_SCALE_DURATION * 0.3)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"DIVIDING BOTH SIDES BY 3", "÷3"})
+
+	gp_tick(&state, GP_SCALE_DURATION)
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+}
+
+// ============================================================================
+// Feature: undo rewinds the move's animation
+//   Rule: undoing a step replays that step's own animation backwards (faster),
+//         under a rewind banner; the formula is already back to the earlier step.
+// ============================================================================
+
+@(private = "file")
+gp_open_divide :: proc(t: ^testing.T, ctx: ^Context) -> Gameplay_State {
+	puzzle := gp_puzzle()
+	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	state := init_gameplay(ctx, puzzle, gp_run())
+	_ = gp_click(&state, state.tile_nodes[0]) // the 3 of 3x
+	_ = gp_key(&state, .Confirm)
+	gp_tick(&state, GP_SCALE_DURATION) // let Divide by 3 finish
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+	return state
+}
+
+@(private = "file")
+gp_current_is :: proc(t: ^testing.T, s: ^Gameplay_State, want: string, loc := #caller_location) {
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(workspace_current(&s.workspace), buf[:]), want, loc)
+}
+
+@(test)
+given_divide_by_3_was_applied_when_undo_is_pressed_then_the_scale_animation_rewinds :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_divide(t, &ctx)
+
+	_ = gp_key(&state, .Undo)
+
+	gp_current_is(t, &state, "3x = 18")
+	a := state.formula_animation
+	_, is_scale := a.payload.(Gameplay_Scale_Animation)
+	testing.expect(t, is_scale, "undo replays the move's own animation")
+	testing.expect_value(t, a.playback, Gameplay_Playback.Rewind)
+	testing.expect_value(t, a.duration, GP_SCALE_DURATION)
+	// The animation still maps "before" → "after"; rewinding plays it from the end.
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(a.source, buf[:]), "3x = 18")
+	testing.expect_value(t, format_equation(a.result, buf[:]), "x = 6")
+	testing.expect_value(t, gameplay_animation_time(a), GP_SCALE_DURATION)
+}
+
+@(test)
+given_a_rewind_when_time_passes_then_it_runs_faster_than_the_move_and_ends_at_the_start :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_divide(t, &ctx)
+	_ = gp_key(&state, .Undo)
+	rewind_seconds := GP_SCALE_DURATION / GP_REWIND_RATE
+
+	gp_tick(&state, rewind_seconds * 0.5)
+	half := gameplay_animation_time(state.formula_animation)
+	testing.expectf(t, abs(half - GP_SCALE_DURATION * 0.5) < 0.001, "halfway back, got %v", half)
+
+	gp_tick(&state, rewind_seconds * 0.6)
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+}
+
+@(test)
+given_a_rewind_on_screen_when_drawn_then_the_rewind_banner_replaces_the_move_banner :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_divide(t, &ctx)
+	_ = gp_key(&state, .Undo)
+	gp_tick(&state, GP_SCALE_DURATION / GP_REWIND_RATE * 0.8) // late in the rewind = early in the move
+
+	capture: Gameplay_Test_Capture
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect(t, gp_has(&capture, "« REWINDING · DIVIDE BY 3"), "rewind banner is shown")
+	testing.expect(
+		t,
+		!gp_has(&capture, "DIVIDING BOTH SIDES BY 3"),
+		"the forward banner is hidden",
+	)
+}
+
+@(test)
+given_divide_by_3_was_applied_when_the_undo_button_is_clicked_then_it_also_rewinds :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_divide(t, &ctx)
+
+	_ = gp_click(&state, state.undo_node)
+
+	gp_current_is(t, &state, "3x = 18")
+	testing.expect_value(t, state.formula_animation.playback, Gameplay_Playback.Rewind)
+}
+
+@(test)
+given_a_rewind_is_playing_when_undo_is_pressed_again_then_the_previous_step_starts_rewinding :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	gp_reach_reference_state(&state) // Distribute 3 → Combine constants
+	gp_tick(&state, 10)
+
+	_ = gp_key(&state, .Undo) // rewinds Combine constants
+	gp_tick(&state, 0.1)
+	_ = gp_key(&state, .Undo) // interrupts it and rewinds Distribute 3
+
+	gp_current_is(t, &state, START)
+	_, is_distribution := state.formula_animation.payload.(Gameplay_Distribution_Animation)
+	testing.expect(t, is_distribution, "the Distribute 3 animation rewinds")
+	testing.expect_value(t, state.formula_animation.playback, Gameplay_Playback.Rewind)
+}
+
+@(test)
+given_nothing_to_undo_when_undo_is_pressed_then_no_animation_starts :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+
+	_ = gp_key(&state, .Undo)
+
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
+}
+
+@(test)
+given_a_move_plays_forward_when_its_clock_is_read_then_time_runs_with_elapsed :: proc(
+	t: ^testing.T,
+) {
+	a := Gameplay_Animation {
+		elapsed  = 0.4,
+		duration = 1.6,
+	}
+	testing.expect_value(t, gameplay_animation_time(a), f32(0.4))
+	a.playback = .Rewind
+	testing.expect_value(t, gameplay_animation_time(a), f32(1.2))
+}

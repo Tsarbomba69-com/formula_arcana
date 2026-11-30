@@ -323,3 +323,106 @@ given_a_solved_workspace_when_undo_is_requested_then_it_is_playable_again :: pro
 	testing.expect(t, !workspace_solved(&w), "no longer solved")
 	current_is(t, &w, "x − 4 = 17")
 }
+
+// ============================================================================
+// Feature: puzzles that end by clearing the coefficient
+//   Scenario: playing only by selecting terms (as the player does), the puzzle
+//             is solved and its last move is Divide / Multiply both sides.
+// ============================================================================
+
+@(private = "file")
+puzzle_titled :: proc(t: ^testing.T, title: string, loc := #caller_location) -> (Puzzle, bool) {
+	for p in PUZZLES {
+		if p.title == title { return p, true }
+	}
+	testing.expectf(t, false, "no puzzle titled %q", title, loc = loc)
+	return {}, false
+}
+
+// Selects the first term that offers a move and applies its first move, until solved.
+@(private = "file")
+play_by_term_selection :: proc(t: ^testing.T, w: ^Workspace, loc := #caller_location) {
+	for _ in 0 ..< MAX_HISTORY {
+		if workspace_solved(w) { return }
+		tokens := tokenize(workspace_current(w))
+		applied := false
+		for i in 0 ..< tokens.count {
+			term := tokens.items[i].term
+			if term == NO_EXPR { continue }
+			workspace_toggle_term(w, term)
+			if w.moves.count > 0 && workspace_apply(w) {
+				applied = true
+				break
+			}
+			workspace_toggle_term(w, term)
+		}
+		if !applied { break }
+	}
+	buf: [LABEL_CAP * 2]u8
+	testing.expectf(
+		t,
+		workspace_solved(w),
+		"stuck at %q",
+		format_equation(workspace_current(w), buf[:]),
+		loc = loc,
+	)
+}
+
+@(private = "file")
+expect_puzzle_ends_with :: proc(
+	t: ^testing.T,
+	title: string,
+	before_last: string,
+	last_move: string,
+	loc := #caller_location,
+) {
+	puzzle, found := puzzle_titled(t, title, loc)
+	if !found { return }
+	w, err := workspace_init(puzzle.start, puzzle.goal)
+	testing.expect_value(t, err, Workspace_Error.None, loc)
+	if err != .None { return }
+
+	play_by_term_selection(t, &w, loc)
+
+	last := w.entry_count - 1
+	testing.expect(t, last >= 1, "at least one move", loc = loc)
+	if last < 1 { return }
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(
+		t,
+		format_equation(w.entries[last - 1].equation, buf[:]),
+		before_last,
+		loc,
+	)
+	testing.expect_value(t, label_str(&w.entries[last].title), last_move, loc)
+}
+
+@(test)
+given_the_clear_the_coefficient_puzzle_when_played_by_selecting_terms_then_it_ends_with_divide_by_3 :: proc(
+	t: ^testing.T,
+) {
+	expect_puzzle_ends_with(t, "CLEAR THE COEFFICIENT", "3x = 18", "Divide by 3")
+}
+
+@(test)
+given_the_flip_the_sign_puzzle_when_played_by_selecting_terms_then_it_ends_with_multiply_by_minus_1 :: proc(
+	t: ^testing.T,
+) {
+	expect_puzzle_ends_with(t, "FLIP THE SIGN", "−x = 5", "Multiply by −1")
+}
+
+// ============================================================================
+// Feature: history remembers the move behind each step (so undo can rewind it)
+// ============================================================================
+
+@(test)
+given_a_move_is_applied_when_history_is_inspected_then_the_entry_remembers_that_move :: proc(
+	t: ^testing.T,
+) {
+	w := open(t)
+	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[0].term)
+	move := w.moves.items[w.selected_move]
+
+	testing.expect(t, workspace_apply(&w), "Distribute 3 should apply")
+	testing.expect_value(t, w.entries[1].move, move)
+}
