@@ -224,53 +224,41 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 
 	case .Add_To_Both, .Subtract_From_Both:
 		sign := i64(m.kind == .Add_To_Both ? 1 : -1)
-		extra: Spec
-		if m.operand.has_var {
-			extra = Spec {
-				kind  = .Var,
-				value = sign * m.operand.coef,
-				name  = name,
-			}
-		} else {
-			extra = Spec {
-				kind  = .Const,
-				value = sign * m.operand.coef,
-			}
+		extra := Spec {
+			kind  = m.operand.has_var ? .Var : .Const,
+			value = sign * m.operand.coef,
+			name  = m.operand.has_var ? name : 0,
 		}
-		spec_push(&left, extra)
-		spec_push(&right, extra)
-		left = alg_normalize(left.items[:left.count], name)
-		right = alg_normalize(right.items[:right.count], name)
+		target_specs := m.side == .Left ? &left : &right
+		other_specs := m.side == .Left ? &right : &left
+		info := alg_analyze(eq, m.side)
+		kept: Spec_List
+		removed := false
+		for t, i in info.items[:info.count] {
+			if !removed && t.node == m.target {
+				removed = true
+				continue
+			}
+			spec_push(&kept, target_specs.items[i])
+		}
+		if !removed { return eq^, false }
+		if kept.count == 0 { spec_push(&kept, Spec{kind = .Const, value = 0}) }
+		target_specs^ = kept
 
-		// A balance move can simplify the equation, but it must not also
-		// finish the solve in the same step (for example, a multi-term side
-		// collapsing directly to x = k). In that case retain the requested
-		// operation explicitly so the player can see and take one step.
-		finishes_solve :=
-			left.count == 1 &&
-			right.count == 1 &&
-			left.items[0].kind == .Var &&
-			left.items[0].value == 1 &&
-			right.items[0].kind == .Const
-		original_target := m.side == .Left ? alg_side_specs(eq, .Left) : alg_side_specs(eq, .Right)
-		if finishes_solve && original_target.count > 2 {
-			out = eq^
-			out.lhs = alg_copy(&out, eq, eq.lhs)
-			out.rhs = alg_copy(&out, eq, eq.rhs)
-			op: Binary_Op = m.kind == .Add_To_Both ? .Add : .Sub
-			term: Expr_Id
-			if m.operand.has_var {
-				v := alg_new(&out, Var{name})
-				coef := alg_new(&out, Num{m.operand.coef})
-				term = alg_new(&out, Bin{.Mul, coef, v})
-			} else {
-				term = alg_new(&out, Num{m.operand.coef})
+		merged := false
+		for i in 0 ..< other_specs.count {
+			if other_specs.items[i].kind != extra.kind { continue }
+			other_specs.items[i].value += extra.value
+			if other_specs.items[i].value == 0 {
+				for j in i ..< other_specs.count - 1 { other_specs.items[j] = other_specs.items[j + 1] }
+				other_specs.count -= 1
+				if other_specs.count ==
+				   0 { spec_push(other_specs, Spec{kind = .Const, value = 0}) }
 			}
-			if term == NO_EXPR { return eq^, false }
-			out.lhs = alg_new(&out, Bin{op, out.lhs, term})
-			out.rhs = alg_new(&out, Bin{op, out.rhs, term})
-			return out, !out.overflow
+			merged = true
+			break
 		}
+		if !merged { spec_push(other_specs, extra) }
 
 	case .Commute:
 		root := m.side == .Left ? eq.lhs : eq.rhs
@@ -306,7 +294,7 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 	return alg_assemble(eq, left.items[:left.count], right.items[:right.count])
 }
 
-// Distribute / Combine only perform their own step. Balance moves return the fully simplified result.
+// Every move performs exactly one step; balance moves touch only their target and one like term.
 // ok == false (and the input unchanged) if `m` is not offered for `eq`.
 apply_move :: proc(eq: Equation, m: Move) -> (result: Equation, ok: bool) {
 	eq := eq

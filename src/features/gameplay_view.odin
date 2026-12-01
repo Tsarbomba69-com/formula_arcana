@@ -101,7 +101,7 @@ gp_draw_header :: proc(v: ^Gp_View) {
 	gp_text(v, "FORMULA ARCANA", ox + 97, 37, 19, GP_TEXT, s.fonts.display)
 
 	buf: [64]u8
-	gp_text(v, format_mode_tag(s.run, buf[:]), ox + 1392, 38, 12, GP_TEAL, s.fonts.mono, .End)
+	gp_text(v, format_mode_tag(s.run, buf[:]), ox + 1392, 38, 14, GP_TEAL, s.fonts.mono, .End)
 }
 
 gp_draw_stats :: proc(v: ^Gp_View) {
@@ -112,16 +112,16 @@ gp_draw_stats :: proc(v: ^Gp_View) {
 
 	buf: [64]u8
 	left, bar_w := ox + 56, f32(380)
-	gp_text(v, format_round(s.run, buf[:]), left, 116, 11, GP_TEAL, s.fonts.mono)
-	gp_text(v, format_progress(s.run, buf[:]), left + bar_w, 116, 11, GP_MUTED, s.fonts.mono, .End)
+	gp_text(v, format_round(s.run, buf[:]), left, 116, 13, GP_TEAL, s.fonts.mono)
+	gp_text(v, format_progress(s.run, buf[:]), left + bar_w, 116, 13, GP_MUTED, s.fonts.mono, .End)
 	gp_fill(v, {left, 132, bar_w, 5}, GP_DIVIDER)
 	gp_fill(v, {left, 132, bar_w * progress_fraction(s.run), 5}, GP_GREEN)
 
-	gp_text(v, "SCORE", ox + 652, 107, 10, GP_MUTED, s.fonts.mono)
+	gp_text(v, "SCORE", ox + 652, 107, 12, GP_MUTED, s.fonts.mono)
 	gp_text(v, format_score(s.run.score, buf[:]), ox + 652, 132, 21, GP_TEAL_SOFT, s.fonts.mono)
-	gp_text(v, "STREAK", ox + 826, 107, 10, GP_MUTED, s.fonts.mono)
+	gp_text(v, "STREAK", ox + 826, 107, 12, GP_MUTED, s.fonts.mono)
 	gp_text(v, format_streak(s.run.streak, buf[:]), ox + 826, 132, 21, GP_OP_TEXT, s.fonts.mono)
-	gp_text(v, "TIME", ox + 1001, 107, 10, GP_MUTED, s.fonts.mono)
+	gp_text(v, "TIME", ox + 1001, 107, 12, GP_MUTED, s.fonts.mono)
 	gp_text(v, format_time(s.elapsed, buf[:]), ox + 1001, 132, 21, GP_AMBER, s.fonts.mono)
 
 	// Pause button: two bars; amber while paused.
@@ -159,7 +159,7 @@ gp_draw_title :: proc(v: ^Gp_View) {
 			GP_TABS[i],
 			tabs[i].x + tabs[i].w / 2,
 			tabs[i].y + tabs[i].h / 2,
-			11,
+			13,
 			active ? GP_TEAL_SOFT : GP_MUTED,
 			s.fonts.mono,
 			.Center,
@@ -183,7 +183,7 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 		format_valid_moves(w.moves.count, w.selection != nil, buf[:]),
 		x,
 		p.y + 61,
-		12,
+		14,
 		GP_MUTED,
 		s.fonts.ui,
 	)
@@ -201,7 +201,8 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 		}
 	}
 
-	gp_text(v, GP_FOOTNOTE, x, p.y + p.h - 39, 11, GP_MUTED, s.fonts.ui)
+	footnote_size := gp_fit(v, GP_FOOTNOTE, 13, p.w - 44, 10, s.fonts.ui)
+	gp_text(v, GP_FOOTNOTE, x, p.y + p.h - 39, footnote_size, GP_MUTED, s.fonts.ui)
 }
 
 gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
@@ -229,28 +230,51 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 	view := describe_move(eq^, w.moves.items[index])
 	compact := r.h < 110
 	x := r.x + 16
-	tag_y := r.y + (compact ? 14 : 18)
-	title_y := r.y + (compact ? 36 : 43)
-	rule_y := r.y + (compact ? 64 : 72)
+	tag_y := r.y + (compact ? 14 : 16)
+	title_y := r.y + (compact ? 36 : 40)
+	rule_y := r.y + (compact ? 60 : 66)
+	text_w := r.w - 32
 
 	buf: [16]u8
 	if workspace_is_recommended(w, index) {
-		gp_text(v, "RECOMMENDED", x, tag_y, 10, GP_TEAL, s.fonts.mono)
+		gp_text(v, "RECOMMENDED", x, tag_y, 12, GP_TEAL, s.fonts.mono)
 	} else {
-		gp_text(v, format_index(index + 1, buf[:]), x, tag_y, 10, GP_MUTED, s.fonts.mono)
+		gp_text(v, format_index(index + 1, buf[:]), x, tag_y, 12, GP_MUTED, s.fonts.mono)
 	}
 	if selected {
-		gp_text(v, "SELECTED", r.x + r.w - 16, tag_y, 10, GP_TEAL, s.fonts.mono, .End)
+		gp_text(v, "SELECTED", r.x + r.w - 16, tag_y, 12, GP_TEAL, s.fonts.mono, .End)
 	}
 
 	title := label_str(&view.title)
 	gp_text(v, title, x, title_y, 17, GP_TEXT, s.fonts.ui)
-	gp_text(v, label_str(&view.rule), x, rule_y, 10, GP_AMBER, s.fonts.math)
+	// Rules use the UI font: the math font has no → glyph.
+	rule := label_str(&view.rule)
+	gp_text(v, rule, x, rule_y, gp_fit(v, rule, 13, text_w, 10, s.fonts.ui), GP_AMBER, s.fonts.ui)
+	last_y := rule_y
 	if view.rule_2.len > 0 {
-		gp_text(v, label_str(&view.rule_2), x, rule_y + 16, 10, GP_AMBER, s.fonts.math)
+		rule_2 := label_str(&view.rule_2)
+		last_y += 18
+		gp_text(
+			v,
+			rule_2,
+			x,
+			last_y,
+			gp_fit(v, rule_2, 13, text_w, 10, s.fonts.ui),
+			GP_AMBER,
+			s.fonts.ui,
+		)
 	}
 	if !compact {
-		gp_text(v, label_str(&view.hint), x, r.y + 102, 11, GP_MUTED, s.fonts.ui)
+		hint := label_str(&view.hint)
+		gp_text(
+			v,
+			hint,
+			x,
+			last_y + 22,
+			gp_fit(v, hint, 13, text_w, 10, s.fonts.ui),
+			GP_MUTED,
+			s.fonts.ui,
+		)
 	}
 }
 
@@ -267,13 +291,13 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	buf: [64]u8
 	solved := w.entry_count > 0 && workspace_solved(w)
 
-	gp_text(v, "CURRENT FORMULA", x, p.y + 30, 11, GP_TEAL, s.fonts.mono)
+	gp_text(v, "CURRENT FORMULA", x, p.y + 30, 13, GP_TEAL, s.fonts.mono)
 	gp_text(
 		v,
 		format_step(workspace_step(w), buf[:]),
 		p.x + p.w - 55,
 		p.y + 30,
-		11,
+		13,
 		GP_MUTED,
 		s.fonts.mono,
 		.End,
@@ -289,7 +313,7 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 			label_str(&token.text),
 		)
 	}
-	gp_text(v, hint, x, p.y + 56, 13, GP_TEXT, s.fonts.ui)
+	gp_text(v, hint, x, p.y + 56, 15, GP_TEXT, s.fonts.ui)
 
 	// Formula box + tiles
 	box := gp_rect_formula_box(ox)
@@ -304,16 +328,16 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	ly := p.y + 231
 	gp_text(v, "x", p.x + 38, ly, 18, GP_VAR, s.fonts.math_italic, .Center)
 	gp_fill(v, {p.x + 30, ly + 10, 16, 1.5}, GP_VAR)
-	gp_text(v, "Variable", p.x + 56, ly, 12, GP_MUTED, s.fonts.ui)
+	gp_text(v, "Variable", p.x + 56, ly, 14, GP_MUTED, s.fonts.ui)
 	gp_box(v, {p.x + 149, ly - 12, 24, 24}, GP_TILE_CONST, GP_TILE_CONST)
 	gp_text(v, "7", p.x + 161, ly, 15, GP_AMBER, s.fonts.math, .Center)
-	gp_text(v, "Constant", p.x + 180, ly, 12, GP_MUTED, s.fonts.ui)
+	gp_text(v, "Constant", p.x + 180, ly, 14, GP_MUTED, s.fonts.ui)
 	gp_box(v, {p.x + 272, ly - 12, 24, 24}, GP_TILE_OP, GP_TILE_OP)
 	gp_text(v, "+", p.x + 284, ly, 15, GP_OP_TEXT, s.fonts.math, .Center)
-	gp_text(v, "Operator", p.x + 304, ly, 12, GP_MUTED, s.fonts.ui)
+	gp_text(v, "Operator", p.x + 304, ly, 14, GP_MUTED, s.fonts.ui)
 	scope :=
 		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : "SCOPE: EQUATION")
-	gp_text(v, scope, p.x + 634, ly, 10, GP_TEAL, s.fonts.mono, .End)
+	gp_text(v, scope, p.x + 634, ly, 12, GP_TEAL, s.fonts.mono, .End)
 	gp_hline(v, x, p.y + 261, p.w - 48, GP_DIVIDER)
 
 	gp_draw_preview(v, p, solved)
@@ -421,16 +445,23 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 	case: heading = "NO VALID MOVE"
 	}
 
-	gp_text(v, heading, x, p.y + 287, 11, GP_TEAL, s.fonts.mono)
-	result_size := gp_fit(v, result, 32, 220, 18, s.fonts.math)
-	gp_text(v, result, x, p.y + 326, result_size, GP_TEAL_SOFT, s.fonts.math)
-	if show_note {
-		gp_text(v, EQUIVALENCE_NOTE, p.x + 232, p.y + 330, 11, GP_MUTED, s.fonts.ui)
-	}
-
 	// Apply button
 	node := s.apply_node
 	r := s.tree.nodes[node].rect
+
+	// The result shrinks so it and the equivalence note both fit left of the
+	// apply button; the note follows the result instead of a fixed column.
+	gp_text(v, heading, x, p.y + 287, 13, GP_TEAL, s.fonts.mono)
+	NOTE_GAP :: 18
+	avail := r.x - 16 - x
+	note_w: f32 = 0
+	if show_note { note_w = gp_measure(v, EQUIVALENCE_NOTE, 13, s.fonts.ui) + NOTE_GAP }
+	result_size := gp_fit(v, result, 32, avail - note_w, 16, s.fonts.math)
+	gp_text(v, result, x, p.y + 326, result_size, GP_TEAL_SOFT, s.fonts.math)
+	if show_note {
+		note_x := x + gp_measure(v, result, result_size, s.fonts.math) + NOTE_GAP
+		gp_text(v, EQUIVALENCE_NOTE, note_x, p.y + 330, 13, GP_MUTED, s.fonts.ui)
+	}
 	fill, border, label := shared.Color{14, 70, 78, 255}, GP_TEAL, GP_TEXT
 	if !enabled {
 		fill, border, label = {10, 28, 36, 255}, GP_DISABLED, GP_DISABLED
@@ -447,7 +478,7 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 		"APPLY TRANSFORM",
 		r.x + r.w / 2,
 		r.y + r.h / 2,
-		13,
+		15,
 		label,
 		s.fonts.display,
 		.Center,
@@ -458,7 +489,7 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 		"Preview only · history updates after applying",
 		x,
 		p.y + 366,
-		11,
+		13,
 		GP_MUTED,
 		s.fonts.ui,
 	)
@@ -473,19 +504,19 @@ gp_draw_goal_panel :: proc(v: ^Gp_View) {
 	x := p.x + 24
 	solved := s.workspace.entry_count > 0 && workspace_solved(&s.workspace)
 
-	gp_text(v, "END GOAL", x, p.y + 30, 11, GP_TEAL, s.fonts.mono)
+	gp_text(v, "END GOAL", x, p.y + 30, 13, GP_TEAL, s.fonts.mono)
 	gp_text(v, s.puzzle.objective, x, p.y + 60, 19, GP_TEXT, s.fonts.display)
-	gp_text(v, s.puzzle.rule, x, p.y + 89, 13, GP_MUTED, s.fonts.ui)
+	gp_text(v, s.puzzle.rule, x, p.y + 89, 15, GP_MUTED, s.fonts.ui)
 
 	t := gp_rect_target(s.origin_x)
 	gp_box(v, t, {8, 44, 40, 255}, solved ? GP_GREEN : GP_TEAL, 1.5)
 	cx := t.x + t.w / 2
 	goal_size := gp_fit(v, s.puzzle.goal, 42, t.w - 24, 20, s.fonts.math)
 	gp_text(v, s.puzzle.goal, cx, t.y + 47, goal_size, GP_TEAL_SOFT, s.fonts.math, .Center)
-	gp_text(v, "TARGET STATE", cx, t.y + 85, 10, GP_TEAL, s.fonts.mono, .Center)
+	gp_text(v, "TARGET STATE", cx, t.y + 85, 12, GP_TEAL, s.fonts.mono, .Center)
 
-	gp_text(v, "COMPLETION RULE", x, p.y + 135, 11, GP_TEAL, s.fonts.mono)
-	gp_text(v, s.puzzle.completion_rule, x, p.y + 159, 12, GP_TEXT, s.fonts.ui)
+	gp_text(v, "COMPLETION RULE", x, p.y + 135, 13, GP_TEAL, s.fonts.mono)
+	gp_text(v, s.puzzle.completion_rule, x, p.y + 159, 14, GP_TEXT, s.fonts.ui)
 }
 
 // ---- Right: history -----------------------------------------------------------------
@@ -508,7 +539,7 @@ gp_draw_history_panel :: proc(v: ^Gp_View) {
 		format_move_count(max(workspace_step(w), 0), buf[:]),
 		badge.x + badge.w / 2,
 		badge.y + badge.h / 2,
-		10,
+		12,
 		GP_TEAL,
 		s.fonts.mono,
 		.Center,
@@ -542,20 +573,20 @@ gp_draw_history_card :: proc(v: ^Gp_View, index, slot: int) {
 
 	entry := &w.entries[index]
 	buf: [16]u8
-	badge := shared.Rect{r.x + 14, r.y + 16, 22, 17}
+	badge := shared.Rect{r.x + 14, r.y + 15, 28, 19}
 	gp_box(v, badge, {6, 18, 26, 255}, current ? GP_TEAL_DIM : GP_CARD_BORDER)
 	gp_text(
 		v,
 		format_index(index, buf[:]),
 		badge.x + badge.w / 2,
 		badge.y + badge.h / 2,
-		10,
+		12,
 		GP_MUTED,
 		s.fonts.mono,
 		.Center,
 	)
 
-	tx := r.x + 50
+	tx := r.x + 54
 	gp_text(v, label_str(&entry.title), tx, r.y + 21, 14, GP_TEXT, s.fonts.ui)
 	tag := "APPLIED"
 	if index == 0 {
@@ -563,13 +594,13 @@ gp_draw_history_card :: proc(v: ^Gp_View, index, slot: int) {
 	} else if current {
 		tag = "CURRENT"
 	}
-	gp_text(v, tag, tx, r.y + 40, 10, current ? GP_TEAL : GP_MUTED, s.fonts.mono)
+	gp_text(v, tag, tx, r.y + 40, 12, current ? GP_TEAL : GP_MUTED, s.fonts.mono)
 
 	ebuf: [LABEL_CAP * 2]u8
 	text := format_equation(entry.equation, ebuf[:])
 	size := gp_fit(v, text, 22, r.w - 28, 12, s.fonts.math)
 	gp_text(v, text, r.x + 14, r.y + 62, size, GP_AMBER, s.fonts.math)
-	gp_text(v, label_str(&entry.note), r.x + 14, r.y + 94, 11, GP_MUTED, s.fonts.ui)
+	gp_text(v, label_str(&entry.note), r.x + 14, r.y + 94, 13, GP_MUTED, s.fonts.ui)
 }
 
 gp_draw_footer_button :: proc(v: ^Gp_View, node: int, label: string, enabled: bool) {
@@ -584,7 +615,7 @@ gp_draw_footer_button :: proc(v: ^Gp_View, node: int, label: string, enabled: bo
 		}
 	}
 	gp_box(v, r, fill, border)
-	gp_text(v, label, r.x + r.w / 2, r.y + r.h / 2, 11, text, v.s.fonts.mono, .Center)
+	gp_text(v, label, r.x + r.w / 2, r.y + r.h / 2, 13, text, v.s.fonts.mono, .Center)
 }
 
 // ---- Pause --------------------------------------------------------------------------
@@ -595,7 +626,7 @@ gp_draw_pause_veil :: proc(v: ^Gp_View) {
 	p := gp_rect_formula(s.origin_x)
 	cx, cy := p.x + p.w / 2, p.y + p.h / 2
 	gp_text(v, "PAUSED", cx, cy - 8, 40, GP_TEXT, s.fonts.display, .Center)
-	gp_text(v, "Click the pause button to resume", cx, cy + 30, 13, GP_MUTED, s.fonts.ui, .Center)
+	gp_text(v, "Click the pause button to resume", cx, cy + 30, 15, GP_MUTED, s.fonts.ui, .Center)
 	// Keep the pause button itself readable and obviously clickable.
 	gp_draw_stats_pause_only(v)
 }

@@ -62,7 +62,7 @@ raylib_renderer :: proc(tex_mgr: ^Texture_Manager, font_mgr: ^Font_Manager) -> s
 			font_id: shared.Font_Id = shared.INVALID_FONT_ID,
 		) -> f32 {
 			cstr := strings.clone_to_cstring(text, context.temp_allocator)
-			if font, ok := get_font(g_active_font_mgr, font_id); ok {
+			if font, ok := get_font(g_active_font_mgr, font_id, font_size); ok {
 				return rl.MeasureTextEx(font, cstr, f32(font_size), 1.0).x
 			}
 			return f32(rl.MeasureText(cstr, font_size))
@@ -76,7 +76,7 @@ raylib_renderer :: proc(tex_mgr: ^Texture_Manager, font_mgr: ^Font_Manager) -> s
 		) {
 			cstr := strings.clone_to_cstring(text, context.temp_allocator)
 			rl_col := rl.Color{color[0], color[1], color[2], color[3]}
-			if font, ok := get_font(g_active_font_mgr, font_id); ok {
+			if font, ok := get_font(g_active_font_mgr, font_id, font_size); ok {
 				rl.DrawTextEx(font, cstr, {pos.x, pos.y}, f32(font_size), 1.0, rl_col)
 				return
 			}

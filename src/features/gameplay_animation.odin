@@ -40,7 +40,7 @@ Gameplay_Swap_Animation :: struct {
 
 // Add/Subtract to both sides: an operand chip drops onto each side, cancels the
 // target term on one side and merges into (or joins) the other, then the formula
-// reflows into the simplified result.
+// reflows into the result. No other terms are combined.
 Gameplay_Balance_Animation :: struct {
 	source_tokens:      Token_List,
 	result_tokens:      Token_List,
@@ -382,14 +382,7 @@ gameplay_prepare_balance_animation :: proc(
 		if animation.var_name == 0 { animation.var_name = 'x' }
 	}
 
-	// When the balance move would finish the solve, the result keeps the
-	// operation explicit (`… + c = … + c`): every source token survives.
-	none: [MAX_TOKENS]bool
-	matched: int
-	animation.alignment, matched = gp_align_tokens(src, res, &none)
-	if matched == src.count { return animation, GP_BALANCE_DURATION, true }
-
-	// Otherwise the target term (and its sign) annihilates with the chip.
+	// The target term (and its sign) annihilates with the chip.
 	animation.cancels = true
 	side_lo, side_hi := 0, equals // exclusive
 	other_lo, other_hi := equals + 1, src.count
@@ -409,7 +402,7 @@ gameplay_prepare_balance_animation :: proc(
 		if sign == "+" || sign == "−" { animation.cancelled[first - 1] = true }
 	}
 
-	// The chip on the other side merges into a like term when there is one.
+	// The chip merges into the first like term on the other side, as the rewrite does.
 	for i in other_lo ..< other_hi {
 		term := src.items[i].term
 		if term == NO_EXPR { continue }

@@ -33,7 +33,7 @@ gp_draw_formula_animation :: proc(v: ^Gp_View, box: shared.Rect) {
 // The banner a move shows while it plays forward. A rewind draws its own banner.
 gp_draw_animation_banner :: proc(v: ^Gp_View, box: shared.Rect, text: string) {
 	if v.s.formula_animation.playback == .Rewind { return }
-	gp_text(v, text, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, v.s.fonts.mono, .Center)
+	gp_text(v, text, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, v.s.fonts.mono, .Center)
 }
 
 // How tokens come and go mid-animation.
@@ -286,7 +286,7 @@ gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animat
 	banner_buf: [LABEL_CAP + 24]u8
 	banner := fmt.bprintf(banner_buf[:], "« REWINDING · %s", title)
 	if len(title) == 0 { banner = "« REWINDING" }
-	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 9, GP_TEAL, s.fonts.mono, .Center)
+	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
 }
 
 // Upper-cases ASCII letters only, leaving UTF-8 sequences such as "−" intact.
