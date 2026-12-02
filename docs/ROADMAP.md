@@ -16,7 +16,7 @@ Everything around that single puzzle is still a frame:
 - **Persistence:** `Config` and `Progress` are never saved to disk.
 - **Placeholder screens:** Settings and Archives.
 - **Category tabs:** ALGEBRA / ARITHMETIC / LOGIC / PHYSICS only highlight the current puzzle's category.
-- **Engine scope:** the algebra engine handles single-variable linear equations with integer coefficients. The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
+- **Engine scope:** the algebra engine handles single-variable linear equations with whole-number coefficients and exact fractional constants (`x = 7/2`). The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
 
 ## Milestones
 
@@ -40,7 +40,8 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 - [ ] **Player-chosen transformations:** implement `apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` ([rewrite.odin](../src/algebra/rewrite.odin)), then re-enable their commented-out tests.
 - [ ] **UI for free-form moves:** "multiply both sides by …", "square both sides". Show the `Equivalence` result as a warning when a move is not equivalence-preserving.
 - [ ] **`Multiply_Both`, `Apply_Function` (Square), `Associate`:** these move kinds exist but nothing offers or animates them.
-- [ ] **Rational numbers:** `Divide_Both` is only offered when the division is exact. Real puzzles need fractions such as `x = 7/2`.
+- [x] **Rational numbers:** `Divide_Both` is only offered when the division is exact. Real puzzles need fractions such as `x = 7/2`. Done: exact `Rational` constants, Divide always offered on `ax = c`.
+- [ ] **Rational expressions** (after *Rational numbers*): variables and whole terms in fractions, `x/2`, `(x + 1)/2`, `3/(x + 1) = 2`. Needs a division node, excluded values (`x ≠ −1`), "multiply both sides by the denominator" moves that can introduce extraneous solutions (`Equivalence.May_Introduce_Extra_Solutions`), and a guard against cross-multiplying into `x²`. Gets its own definition.
 - [ ] **Solver search:** a shortest-path search over moves (breadth-first search or A*). This unlocks par scores, hints, puzzle validation, and the generator below.
 - [ ] **Puzzle data out of code:** move `PUZZLES` to an asset file (ties in with the TODO item *Construct UI by asset file*). Validate every puzzle at load time: it parses, and the solver can reach the goal.
 - [ ] **Difficulty curve:** an ordered campaign introducing one concept at a time: balance → combine → distribute → negative terms → fractions → variables on both sides.
@@ -96,7 +97,7 @@ Generate puzzles backward: start from `x = k` and apply random inverse moves, th
 ### Algebra engine
 
 - **Fixed capacities:** `MAX_TOKENS = 24`, `MAX_NODES = 64`, `MAX_MOVES = 8`, `MAX_TERMS = 16`, `MAX_HISTORY = 16`. A two-sided equation with a few grouped terms gets close to 24 tokens. Overflow needs a defined player-facing behavior (refuse the move with a message), and capacities should be checked when puzzles are loaded.
-- **Integer-only arithmetic:** `i64` coefficients with no rationals; overflow is flagged but not surfaced. Fractions are a prerequisite for most real content (M2).
+- **Arithmetic:** constants are exact `Rational` values (`i64` numerator and denominator), and every move's arithmetic is checked: a move that would overflow is not offered. Coefficients are still whole numbers until *Rational expressions* lands.
 - **Single-variable assumption:** `alg_all_moves` bails out when it sees a second variable letter. PHYSICS and any "solve for" puzzle need this lifted.
 - **Recommender vs. legality:** `alg_all_moves` answers "what do we suggest?". Contextual balance and commute moves are patched in separately. The player-chosen transformation API should become the single legality check, so the recommender only does recommending.
 

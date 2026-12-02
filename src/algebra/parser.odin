@@ -85,6 +85,7 @@ p_term :: proc(p: ^Parser) -> Expr_Id {
 	if p.err != .None { return NO_EXPR }
 	for {
 		kind := p_peek(p)
+		if kind == .Slash { return p_fail(p, .Unsupported_Division) } 	// "x/2", "(x + 1)/2"
 		if kind == .Star {
 			p.pos += 1
 		} else if !(kind == .Left_Paren || kind == .Number || kind == .Letter) {
@@ -98,7 +99,7 @@ p_term :: proc(p: ^Parser) -> Expr_Id {
 	return left
 }
 
-// factor := NUMBER | LETTER | '(' expr ')'
+// factor := NUMBER ['/' NUMBER] | LETTER | '(' expr ')'
 @(private = "package")
 p_factor :: proc(p: ^Parser) -> Expr_Id {
 	token := p.tokens.items[p.pos]
@@ -111,13 +112,19 @@ p_factor :: proc(p: ^Parser) -> Expr_Id {
 		p.pos += 1
 		return inner
 	case .Number:
-		span := token.span
-		if span.end - span.start > 9 { return p_fail(p, .Unexpected_Character) }
-		value: i64
-		for i in span.start ..< span.end {
-			value = value * 10 + i64(p.source[i] - '0')
+		num, num_ok := p_number(p)
+		if !num_ok { return p_fail(p, .Unexpected_Character) }
+		den := i64(1)
+		if p_peek(p) == .Slash {
+			p.pos += 1
+			if p_peek(p) != .Number { return p_fail(p, .Unsupported_Division) }
+			den_ok: bool
+			den, den_ok = p_number(p)
+			if !den_ok { return p_fail(p, .Unexpected_Character) }
+			if den == 0 { return p_fail(p, .Division_By_Zero) }
+			if p_peek(p) == .Slash { return p_fail(p, .Unsupported_Division) } 	// "7/2/3"
 		}
-		p.pos += 1
+		value, _ := make_rational(num, den) // at most 9 digits each: always representable
 		return p_add(p, Num{value})
 	case .Letter:
 		name := u8(p.source[token.span.start])
@@ -127,26 +134,38 @@ p_factor :: proc(p: ^Parser) -> Expr_Id {
 	return p_fail(p, .Expected_Expression)
 }
 
+// Reads the NUMBER at the cursor (at most 9 digits) and advances past it.
+@(private = "package")
+p_number :: proc(p: ^Parser) -> (value: i64, ok: bool) {
+	span := p.tokens.items[p.pos].span
+	if span.end - span.start > 9 { return 0, false }
+	for i in span.start ..< span.end {
+		value = value * 10 + i64(p.source[i] - '0')
+	}
+	p.pos += 1
+	return value, true
+}
+
 // Gives a term its own minus sign (used for a leading "−").
 @(private = "package")
 p_negate :: proc(p: ^Parser, id: Expr_Id) -> Expr_Id {
 	switch n in alg_node(p.eq, id) {
 	case nil: return id
 	case Num:
-		p.eq.nodes[id] = Num{-n.value}
+		p.eq.nodes[id] = Num{negate_rational(n.value)}
 		return id
 	case Var:
-		minus_one := p_add(p, Num{-1})
+		minus_one := p_add(p, Num{whole_rational(-1)})
 		if p.err != .None { return NO_EXPR }
 		return p_add(p, Bin{.Mul, minus_one, id})
 	case Bin:
 		if n.op == .Mul {
 			if a, ok := alg_node(p.eq, n.left).(Num); ok {
-				p.eq.nodes[n.left] = Num{-a.value}
+				p.eq.nodes[n.left] = Num{negate_rational(a.value)}
 				return id
 			}
 		}
-		minus_one := p_add(p, Num{-1})
+		minus_one := p_add(p, Num{whole_rational(-1)})
 		if p.err != .None { return NO_EXPR }
 		return p_add(p, Bin{.Mul, minus_one, id})
 	}

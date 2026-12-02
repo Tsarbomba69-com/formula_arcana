@@ -57,3 +57,33 @@ given_tiles_of_one_term_when_tokenized_then_they_share_a_term_and_operators_have
 // ============================================================================
 // Feature: which moves are valid (left panel)
 // ============================================================================
+
+// ============================================================================
+// T4 (rational numbers): the lexer recognizes '/' for fraction literals
+// ============================================================================
+
+@(test)
+given_a_fraction_literal_when_lexed_then_number_slash_number_keep_their_spans :: proc(
+	t: ^testing.T,
+) {
+	tokens, err := lex_source("7/2")
+	testing.expect_value(t, err, Parse_Error.None)
+	want_kind := [?]Source_Token_Kind{.Number, .Slash, .Number, .End}
+	want_span := [?]Source_Span{{0, 1}, {1, 2}, {2, 3}, {3, 3}}
+	testing.expect_value(t, tokens.count, len(want_kind))
+	for i in 0 ..< min(tokens.count, len(want_kind)) {
+		testing.expect_value(t, tokens.items[i].kind, want_kind[i])
+		testing.expect_value(t, tokens.items[i].span, want_span[i])
+	}
+}
+
+@(test)
+given_spaces_around_the_slash_when_lexed_then_the_kinds_are_unchanged :: proc(t: ^testing.T) {
+	tokens, err := lex_source("7 / 2")
+	testing.expect_value(t, err, Parse_Error.None)
+	want_kind := [?]Source_Token_Kind{.Number, .Slash, .Number, .End}
+	testing.expect_value(t, tokens.count, len(want_kind))
+	for i in 0 ..< min(tokens.count, len(want_kind)) {
+		testing.expect_value(t, tokens.items[i].kind, want_kind[i])
+	}
+}

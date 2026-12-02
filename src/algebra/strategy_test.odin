@@ -277,7 +277,7 @@ expect_only_move :: proc(
 	if moves.count != 1 { return }
 	m := moves.items[0]
 	testing.expect_value(t, m.kind, kind, loc)
-	testing.expect_value(t, m.operand.coef, coef, loc)
+	testing.expect_value(t, m.operand.coef, whole_rational(coef), loc)
 	expect_label(t, title_of(eq, m), title, loc)
 
 	out, ok := apply_move(eq, m)
@@ -325,14 +325,10 @@ given_minus_x_equals_7_when_describing_multiply_then_the_card_shows_the_rule_and
 	expect_label(t, explain_move(eq, m), "Multiplied both sides by −1.")
 }
 
+// Fractions make every whole coefficient divisible.
 @(test)
-given_3x_equals_20_when_listing_moves_then_no_inexact_division_is_offered :: proc(t: ^testing.T) {
-	moves := valid_moves(parse_ok(t, "3x = 20"))
-	_, has_divide := find_kind(moves, .Divide_Both)
-	_, has_multiply := find_kind(moves, .Multiply_Both)
-
-	testing.expect(t, !has_divide, "20 ÷ 3 is not an integer")
-	testing.expect(t, !has_multiply, "multiply is only for a coefficient of −1")
+given_3x_equals_20_when_listing_moves_then_divide_by_3_gives_a_fraction :: proc(t: ^testing.T) {
+	expect_only_move(t, "3x = 20", .Divide_Both, 3, "Divide by 3", "x = 20/3")
 }
 
 @(test)
@@ -388,4 +384,35 @@ given_3x_equals_21_when_the_constant_term_is_selected_then_divide_is_not_listed 
 
 	testing.expect(t, on_coefficient, "selecting 3x lists Divide by 3")
 	testing.expect(t, !on_constant, "selecting 21 must not list Divide by 3")
+}
+
+// ============================================================================
+// T9 (rational numbers): the final step on "ax = c" (D6)
+// ============================================================================
+
+@(test)
+given_coefficient_equations_with_fractions_when_moves_are_listed_then_the_final_step_matches_d6 :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src:   string,
+		count: int,
+		kind:  Move_Kind,
+		title: string,
+	}
+	cases := [?]Case {
+		{"2x = 7", 1, .Divide_Both, "Divide by 2"},
+		{"3x = 1/2", 1, .Divide_Both, "Divide by 3"},
+		{"−x = 7/2", 1, .Multiply_Both, "Multiply by −1"},
+		{"x = 7/2", 0, {}, ""},
+	}
+	for c in cases {
+		eq := parse_ok(t, c.src)
+		all := alg_all_moves(&eq)
+		testing.expectf(t, all.count == c.count, "%q: got %d moves", c.src, all.count)
+		if c.count == 0 || all.count == 0 { continue }
+		testing.expectf(t, all.items[0].kind == c.kind, "%q: got %v", c.src, all.items[0].kind)
+		title := title_of(eq, all.items[0])
+		testing.expectf(t, label_str(&title) == c.title, "%q: title %q", c.src, label_str(&title))
+	}
 }

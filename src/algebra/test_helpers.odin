@@ -70,8 +70,8 @@ expression_from_text :: proc(t: ^testing.T, src: string) -> Expr_Id {
 		testing.expect_value(t, err, Parse_Error.None)
 		return Expr_Id(-1)
 	}
-	if value, ok := eq.nodes[eq.lhs].(Num); ok && value.value > 0 {
-		return Expr_Id(-value.value - 2)
+	if value, ok := eq.nodes[eq.lhs].(Num); ok && is_integer(value.value) && value.value.num > 0 {
+		return Expr_Id(-value.value.num - 2)
 	}
 	testing.expect(t, false, "expected a positive integer literal")
 	return Expr_Id(-1)

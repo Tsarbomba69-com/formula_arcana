@@ -26,7 +26,7 @@ Binary_Op :: enum {
 }
 
 Num :: struct {
-	value: i64,
+	value: Rational, // canonical (see rational.odin)
 }
 
 Var :: struct {
@@ -80,6 +80,8 @@ Parse_Error :: enum {
 	Unexpected_Character,
 	Expected_Expression,
 	Too_Many_Nodes,
+	Division_By_Zero, // a fraction literal with denominator 0: "7/0"
+	Unsupported_Division, // any '/' that is not NUMBER '/' NUMBER: "x/2", "7/2/3"
 }
 Token_Kind :: enum {
 	Constant, // 3, 4, 17
@@ -117,7 +119,7 @@ Move_Kinds :: bit_set[Move_Kind]
 // 2x == {2, true}; 4 == {4, false}. Balance moves: always the magnitude added / subtracted.
 // Divide_Both / Multiply_Both: the (signed) coefficient divided / multiplied by. Distribute: the signed multiplier.
 Term :: struct {
-	coef:    i64,
+	coef:    Rational, // whole for variable terms and Divide / Multiply factors
 	has_var: bool,
 }
 

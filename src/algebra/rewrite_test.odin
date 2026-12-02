@@ -118,3 +118,42 @@ given_a_combine_move_when_explained_then_it_says_what_it_became :: proc(t: ^test
 	eq := parse_ok(t, DISTRIBUTED)
 	expect_label(t, explain_move(eq, valid_moves(eq).items[0]), "−12 + 8 becomes −4.")
 }
+
+// ============================================================================
+// T8 (rational numbers): each rewrite is exact with one fractional constant
+// ============================================================================
+
+@(test)
+given_one_fractional_constant_when_each_move_kind_is_performed_then_the_result_is_exact :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src:  string,
+		kind: Move_Kind,
+		want: string,
+	}
+	cases := [?]Case {
+		{"1/2 + 3 = x", .Combine_Constants, "7/2 = x"},
+		{"3(x − 1/2) = 4", .Distribute, "3x − 3/2 = 4"},
+		{"x + 1/2 = 3", .Subtract_From_Both, "x = 5/2"},
+		{"x − 1/3 = 1/2", .Add_To_Both, "x = 5/6"},
+		{"2x = 7", .Divide_Both, "x = 7/2"},
+		{"−x = 7/2", .Multiply_Both, "x = −7/2"},
+	}
+	for c in cases {
+		eq := parse_ok(t, c.src)
+		moves := valid_moves(eq)
+		found := false
+		for m in moves.items[:moves.count] {
+			if m.kind != c.kind { continue }
+			found = true
+			out, ok := alg_perform(&eq, m)
+			testing.expectf(t, ok, "%q: %v should perform", c.src, c.kind)
+			buf: [LABEL_CAP * 2]u8
+			got := format_equation(out, buf[:])
+			testing.expectf(t, got == c.want, "%q %v: got %q, want %q", c.src, c.kind, got, c.want)
+			break
+		}
+		testing.expectf(t, found, "%q should offer %v", c.src, c.kind)
+	}
+}

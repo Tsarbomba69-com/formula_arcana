@@ -32,9 +32,24 @@ w_int :: proc(w: ^Writer, v: i64) {
 
 // Signed, with U+2212 for negatives.
 @(private = "package")
-w_signed :: proc(w: ^Writer, v: i64) {
-	if v < 0 { w_str(w, MINUS) }
-	w_int(w, abs(v))
+w_signed :: proc(w: ^Writer, v: Rational) {
+	w_rational_signed(w, v)
+}
+
+// Magnitude only: "7/2", "4".
+@(private = "package")
+w_rational_mag :: proc(w: ^Writer, r: Rational) {
+	w_int(w, abs(r.num))
+	if r.den != 1 {
+		w_byte(w, '/')
+		w_int(w, r.den)
+	}
+}
+
+@(private = "package")
+w_rational_signed :: proc(w: ^Writer, r: Rational) {
+	if rational_is_negative(r) { w_str(w, MINUS) }
+	w_rational_mag(w, r)
 }
 
 @(private = "package")
@@ -82,7 +97,7 @@ alg_print_side :: proc(eq: ^Equation, id: Expr_Id, w: ^Writer) {
 alg_print_mag :: proc(eq: ^Equation, id: Expr_Id, w: ^Writer) {
 	switch n in alg_node(eq, id) {
 	case nil:
-	case Num: w_int(w, abs(n.value))
+	case Num: w_rational_mag(w, n.value)
 	case Var: w_byte(w, n.name)
 	case Bin:
 		if n.op != .Mul {
@@ -93,17 +108,17 @@ alg_print_mag :: proc(eq: ^Equation, id: Expr_Id, w: ^Writer) {
 		}
 		l, r := alg_node(eq, n.left), alg_node(eq, n.right)
 		if a, ok := l.(Num); ok {
-			mag := abs(a.value)
+			mag := abs_rational(a.value)
 			_, r_var := r.(Var)
 			r_sum := alg_is_sum(r)
-			if mag == 1 && (r_var || r_sum) {
+			if mag == whole_rational(1) && (r_var || r_sum) {
 				alg_print_factor(eq, n.right, w) // 1x → x, 1(x + 2) → (x + 2)
 			} else if rn, ok2 := r.(Num); ok2 {
-				w_int(w, mag)
+				w_rational_mag(w, mag)
 				w_str(w, " × ")
-				w_int(w, abs(rn.value))
+				w_rational_mag(w, rn.value)
 			} else {
-				w_int(w, mag)
+				w_rational_mag(w, mag)
 				alg_print_factor(eq, n.right, w)
 			}
 		} else {
@@ -144,8 +159,11 @@ format_side :: proc(eq: Equation, side: Side, buf: []u8) -> string {
 @(private = "package")
 w_term :: proc(w: ^Writer, t: Term, name: u8) {
 	if t.has_var {
-		if t.coef != 1 { w_signed(w, t.coef) }
-		if t.coef == -1 { w_str(w, MINUS) }
+		if t.coef == whole_rational(-1) {
+			w_str(w, MINUS)
+		} else if t.coef != whole_rational(1) {
+			w_signed(w, t.coef)
+		}
 		w_byte(w, name)
 	} else {
 		w_signed(w, t.coef)
@@ -180,10 +198,12 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 	case .Multiply_Both:
 		w_str(&w, "Multiply by ")
 		w_signed(&w, m.operand.coef)
-	case .Apply_Function: switch m.operand.coef {
-			case 2: w_str(&w, "Square both sides")
-			case: w_str(&w, "Apply function to both sides")
-			}
+	case .Apply_Function:
+		if m.operand.coef == whole_rational(2) {
+			w_str(&w, "Square both sides")
+		} else {
+			w_str(&w, "Apply function to both sides")
+		}
 	}
 	label_set(&view.action, w_text(&w))
 	w.n = 0
@@ -327,7 +347,7 @@ explain_move :: proc(eq: Equation, m: Move) -> (note: Label) {
 			}
 			alg_specs_text(&eq, {original}, &w)
 			w_str(&w, " becomes ")
-			expanded := alg_expand_group(&eq, t)
+			expanded, _ := alg_expand_group(&eq, t)
 			alg_specs_text(&eq, expanded.items[:expanded.count], &w)
 			w_str(&w, ".")
 		}
@@ -341,7 +361,7 @@ explain_move :: proc(eq: Equation, m: Move) -> (note: Label) {
 		}
 		alg_specs_text(&eq, picked.items[:picked.count], &w)
 		w_str(&w, " becomes ")
-		combined := alg_combine(picked, kind, name)
+		combined, _ := alg_combine(picked, kind, name)
 		alg_specs_text(&eq, combined.items[:combined.count], &w)
 		w_str(&w, ".")
 

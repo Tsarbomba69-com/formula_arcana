@@ -963,7 +963,7 @@ given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_can
 	move: Move
 	found := false
 	for m in moves.items[:moves.count] {
-		if m.kind == .Add_To_Both && !m.operand.has_var && m.operand.coef == 12 {
+		if m.kind == .Add_To_Both && !m.operand.has_var && m.operand.coef == (Rational{12, 1}) {
 			move, found = m, true
 		}
 	}
@@ -1022,7 +1022,7 @@ given_3x_equals_18_when_dividing_by_3_then_the_coefficient_cancels_and_18_become
 	if !ok { return }
 	// source: 3 x = 18      result: x = 6
 	testing.expect(t, anim.dividing, "the chip reads ÷")
-	testing.expect_value(t, anim.factor, 3)
+	testing.expect_value(t, anim.factor, Rational{3, 1})
 	testing.expect(t, anim.cancelled[0], "the 3 is cleared by the chip")
 	testing.expect(t, !anim.cancelled[1] && !anim.cancelled[2], "x and = survive")
 	testing.expect_value(t, anim.alignment.source_to_result[1], 0) // x glides
@@ -1041,7 +1041,7 @@ given_minus_3x_equals_12_when_dividing_by_minus_3_then_the_sign_and_coefficient_
 	anim, ok := gp_prepare_scale(t, "−3x = 12", .Divide_Both)
 	if !ok { return }
 	// source: − 3 x = 12    result: x = − 4
-	testing.expect_value(t, anim.factor, -3)
+	testing.expect_value(t, anim.factor, Rational{-3, 1})
 	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "−3 is cleared as one coefficient")
 	testing.expect_value(t, anim.alignment.source_to_result[2], 0)
 	testing.expect_value(t, anim.value_lo, 4)
@@ -1058,7 +1058,7 @@ given_minus_x_equals_5_when_multiplying_by_minus_1_then_the_sign_cancels_and_5_b
 	if !ok { return }
 	// source: − x = 5       result: x = − 5
 	testing.expect(t, !anim.dividing, "the chip reads ×")
-	testing.expect_value(t, anim.factor, -1)
+	testing.expect_value(t, anim.factor, Rational{-1, 1})
 	testing.expect(t, anim.cancelled[0], "the leading minus is the coefficient −1")
 	testing.expect(t, !anim.cancelled[1], "x survives")
 	testing.expect_value(t, anim.alignment.source_to_result[1], 0)
@@ -1638,4 +1638,124 @@ given_a_token_tile_when_its_melt_area_is_computed_then_it_covers_the_tile_and_ro
 		area.y + area.h >= GP_TEST_TILE.y + GP_TEST_TILE.h * 1.8,
 		"leaves room below to drip",
 	)
+}
+
+// ============================================================================
+// Feature: solving to a fraction
+//   Rule: fractions are ordinary constants on screen: one tile, inline "7/2",
+//         and Divide by a is always offered on "ax = c".
+// ============================================================================
+
+@(private = "file")
+gp_open_fraction :: proc(ctx: ^Context, start: string = "2x + 1 = 8") -> Gameplay_State {
+	puzzle := gp_puzzle()
+	puzzle.start, puzzle.goal = start, "x = 7/2"
+	return init_gameplay(ctx, puzzle, gp_run())
+}
+
+@(test)
+given_a_fraction_goal_when_gameplay_opens_then_the_goal_card_shows_the_fraction :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_fraction(&ctx)
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+
+	gp_expect_all(t, &capture, {"END GOAL", "x = 7/2"})
+}
+
+// T11: the scale preparer carries the fractional result as one value tile.
+@(test)
+given_2x_equals_7_when_dividing_by_2_then_the_scale_animation_targets_one_fraction_tile :: proc(
+	t: ^testing.T,
+) {
+	anim, ok := gp_prepare_scale(t, "2x = 7", .Divide_Both)
+	if !ok { return }
+	// source: 2 x = 7       result: x = 7/2
+	testing.expect(t, anim.dividing, "the chip reads ÷")
+	testing.expect(t, anim.cancelled[0], "the 2 is cleared by the chip")
+	testing.expect_value(t, anim.value_lo, 3)
+	testing.expect_value(t, anim.value_hi, 3)
+	testing.expect_value(t, anim.result_lo, 2) // "7/2" is a single tile
+	testing.expect_value(t, anim.result_hi, 2)
+	result := anim.result_tokens.items[2]
+	testing.expect_value(t, label_str(&result.text), "7/2")
+}
+
+@(test)
+given_2x_equals_7_when_divide_is_applied_then_the_value_morphs_into_a_fraction :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_fraction(&ctx, "2x = 7")
+
+	_ = gp_click(&state, state.tile_nodes[0]) // the 2 of 2x
+	_ = gp_key(&state, .Confirm)
+
+	_, is_scale := state.formula_animation.payload.(Gameplay_Scale_Animation)
+	testing.expect(t, is_scale, "Divide by 2 plays the scale animation")
+	capture: Gameplay_Test_Capture
+	gp_tick(&state, GP_SCALE_DURATION * 0.3)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"DIVIDING BOTH SIDES BY 2", "÷2"})
+
+	gp_tick(&state, GP_SCALE_DURATION)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"7/2"})
+}
+
+@(test)
+given_the_fraction_puzzle_when_subtract_1_and_divide_by_2_are_applied_then_it_is_solved :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_fraction(&ctx)
+	gp_tick(&state, 12)
+
+	_ = gp_click(&state, state.tile_nodes[3]) // the 1 of "+ 1"
+	_ = gp_key(&state, .Confirm) // Subtract 1 → 2x = 7
+	_ = gp_click(&state, state.tile_nodes[0]) // the 2 of 2x
+	_ = gp_key(&state, .Confirm) // Divide by 2 → x = 7/2
+	gp_tick(&state, 10)
+
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), "x = 7/2")
+	testing.expect(t, workspace_solved(&state.workspace), "x = 7/2 solves the puzzle")
+	testing.expect_value(t, state.elapsed, f32(12))
+}
+
+@(test)
+given_a_fractional_constant_when_balanced_then_the_chip_shows_the_fraction :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open_fraction(&ctx, "x + 1/2 = 3")
+
+	_ = gp_click(&state, state.tile_nodes[2]) // the 1/2 tile
+	_ = gp_key(&state, .Confirm) // Subtract 1/2
+
+	_, is_balance := state.formula_animation.payload.(Gameplay_Balance_Animation)
+	testing.expect(t, is_balance, "Subtract 1/2 plays the balance animation")
+	capture: Gameplay_Test_Capture
+	gp_tick(&state, GP_BALANCE_DURATION * 0.3)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"−1/2"})
+}
+
+@(test)
+given_a_fraction_result_when_undone_then_the_integer_state_returns :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open_fraction(&ctx, "2x = 7")
+	_ = gp_click(&state, state.tile_nodes[0])
+	_ = gp_key(&state, .Confirm)
+	gp_tick(&state, GP_SCALE_DURATION)
+
+	_ = gp_key(&state, .Undo)
+	gp_tick(&state, GP_SCALE_DURATION)
+
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), "2x = 7")
+	testing.expect_value(t, state.formula_animation.duration, f32(0))
 }

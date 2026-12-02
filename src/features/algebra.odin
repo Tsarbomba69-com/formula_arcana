@@ -23,11 +23,18 @@ Expr_Node :: algebra.Expr_Node
 Equation :: algebra.Equation
 Side :: algebra.Side
 Label :: algebra.Label
+Rational :: algebra.Rational
+
+// The whole number 1, for comparing coefficients.
+ONE :: Rational{1, 1}
 
 label_set :: algebra.label_set
 label_str :: algebra.label_str
 format_equation :: algebra.format_equation
 format_side :: algebra.format_side
+make_rational :: algebra.make_rational
+format_rational :: algebra.format_rational
+is_integer :: algebra.is_integer
 
 Parse_Error :: algebra.Parse_Error
 parse_equation :: algebra.parse_equation

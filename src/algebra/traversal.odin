@@ -65,9 +65,9 @@ alg_collect :: proc(eq: ^Equation, id: Expr_Id, neg: bool, out: ^Sum_List) {
 @(private = "package")
 alg_intrinsic_neg :: proc(eq: ^Equation, id: Expr_Id) -> bool {
 	#partial switch n in alg_node(eq, id) {
-	case Num: return n.value < 0
+	case Num: return rational_is_negative(n.value)
 	case Bin: if n.op == .Mul {
-				if a, ok := alg_node(eq, n.left).(Num); ok { return a.value < 0 }
+				if a, ok := alg_node(eq, n.left).(Num); ok { return rational_is_negative(a.value) }
 			}
 	}
 	return false

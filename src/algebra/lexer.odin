@@ -14,9 +14,14 @@ tok_push :: proc(out: ^Token_List, kind: Token_Kind, text: string, term: Expr_Id
 }
 
 @(private = "package")
-tok_push_int :: proc(out: ^Token_List, v: i64, term: Expr_Id, side: Side) {
-	tmp: [24]u8
-	tok_push(out, .Constant, alg_int_str(v, &tmp), term, side)
+// One tile for a constant's magnitude: "17", "7/2".
+tok_push_rational :: proc(out: ^Token_List, v: Rational, term: Expr_Id, side: Side) {
+	tmp: [48]u8
+	w := Writer {
+		buf = tmp[:],
+	}
+	w_rational_mag(&w, v)
+	tok_push(out, .Constant, w_text(&w), term, side)
 }
 
 // "3x − 4 = 2x + 17" → 3 x − 4 = 2 x + 17  (9 tiles). Operators are not selectable.
@@ -55,7 +60,7 @@ alg_tokens_side :: proc(
 alg_tokens_mag :: proc(eq: ^Equation, id: Expr_Id, side: Side, term: Expr_Id, out: ^Token_List) {
 	switch n in alg_node(eq, id) {
 	case nil:
-	case Num: tok_push_int(out, abs(n.value), term, side)
+	case Num: tok_push_rational(out, n.value, term, side)
 	case Var: tok_push(out, .Variable, string([]u8{n.name}), term, side)
 	case Bin:
 		if n.op != .Mul {
@@ -66,16 +71,16 @@ alg_tokens_mag :: proc(eq: ^Equation, id: Expr_Id, side: Side, term: Expr_Id, ou
 		}
 		l, r := alg_node(eq, n.left), alg_node(eq, n.right)
 		if a, ok := l.(Num); ok {
-			mag := abs(a.value)
+			mag := abs_rational(a.value)
 			_, r_var := r.(Var)
-			if mag == 1 && (r_var || alg_is_sum(r)) {
+			if mag == whole_rational(1) && (r_var || alg_is_sum(r)) {
 				alg_tokens_mag(eq, n.right, side, term, out)
 			} else if rn, ok2 := r.(Num); ok2 {
-				tok_push_int(out, mag, term, side)
+				tok_push_rational(out, mag, term, side)
 				tok_push(out, .Operator, "×", NO_EXPR, side)
-				tok_push_int(out, abs(rn.value), term, side)
+				tok_push_rational(out, rn.value, term, side)
 			} else {
-				tok_push_int(out, mag, term, side)
+				tok_push_rational(out, mag, term, side)
 				alg_tokens_mag(eq, n.right, side, term, out)
 			}
 		} else {
@@ -93,6 +98,7 @@ Source_Token_Kind :: enum {
 	Plus,
 	Minus,
 	Star,
+	Slash, // only legal inside a fraction literal NUMBER '/' NUMBER
 	Equals,
 	Left_Paren,
 	Right_Paren,
@@ -145,6 +151,9 @@ lex_source :: proc(src: string) -> (out: Source_Token_List, err: Parse_Error) {
 			i += len("−")
 		case b == '*':
 			kind = .Star
+			i += 1
+		case b == '/':
+			kind = .Slash
 			i += 1
 		case b == '=':
 			kind = .Equals

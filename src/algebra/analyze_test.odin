@@ -38,3 +38,37 @@ given_subtracting_a_variable_when_same_text_tokens_survive_then_rewritten_terms_
 		"the cancelled right variable term should map to the result x",
 	)
 }
+
+// ============================================================================
+// T7 (rational numbers): coefficients must be integers (D5)
+// ============================================================================
+
+@(test)
+given_fractional_multipliers_when_classified_then_only_constants_are_understood :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src:  string,
+		want: Term_Kind,
+	}
+	cases := [?]Case {
+		{"1/2x = 3", .Other}, // rational coefficient
+		{"1/2(x + 1) = 3", .Other}, // rational group multiplier
+		{"1/2 * 3 = x", .Const}, // constant product
+		{"7/2 = x", .Const},
+	}
+	for c in cases {
+		eq := parse_ok(t, c.src)
+		info := alg_analyze(&eq, .Left)
+		testing.expectf(t, info.count == 1, "%q: one left term, got %d", c.src, info.count)
+		if info.count != 1 { continue }
+		testing.expectf(
+			t,
+			info.items[0].kind == c.want,
+			"%q: got %v, want %v",
+			c.src,
+			info.items[0].kind,
+			c.want,
+		)
+	}
+}

@@ -6,6 +6,13 @@ alg_push_move :: proc(list: ^Move_List, m: Move) {
 	list.count += 1
 }
 
+// Offers `m` only when it can actually be performed: a move whose arithmetic would
+// overflow is never offered.
+@(private = "package")
+alg_offer :: proc(eq: ^Equation, list: ^Move_List, m: Move) {
+	if _, ok := alg_perform(eq, m); ok { alg_push_move(list, m) }
+}
+
 @(private = "package")
 alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	if eq.count == 0 || eq.overflow { return }
@@ -24,11 +31,15 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	}
 
 	// ---- R1: simplify first ----
+	// A simplification that would overflow is withheld, but still blocks R2: the
+	// balance rules below assume each side is already simplified.
+	simplifications := 0
 	for side in Side {
 		s := sides[side]
 		for t in s.items[:s.count] {
 			if t.kind == .Group {
-				alg_push_move(&moves, Move{.Distribute, side, t.node, {t.value, false}})
+				simplifications += 1
+				alg_offer(eq, &moves, Move{.Distribute, side, t.node, {t.value, false}})
 			}
 		}
 	}
@@ -38,7 +49,10 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 		for t in s.items[:s.count] {
 			if t.kind == .Const { consts += 1 }
 		}
-		if consts >= 2 { alg_push_move(&moves, Move{.Combine_Constants, side, NO_EXPR, {}}) }
+		if consts >= 2 {
+			simplifications += 1
+			alg_offer(eq, &moves, Move{.Combine_Constants, side, NO_EXPR, {}})
+		}
 	}
 	for side in Side {
 		s := sides[side]
@@ -46,9 +60,12 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 		for t in s.items[:s.count] {
 			if t.kind == .Var { vars += 1 }
 		}
-		if vars >= 2 { alg_push_move(&moves, Move{.Combine_Like_Terms, side, NO_EXPR, {}}) }
+		if vars >= 2 {
+			simplifications += 1
+			alg_offer(eq, &moves, Move{.Combine_Like_Terms, side, NO_EXPR, {}})
+		}
 	}
-	if moves.count > 0 { return }
+	if simplifications > 0 { return }
 
 	// ---- R2: balance moves (each side now has at most one variable term and one constant) ----
 	var_term, const_term: [2]Maybe(Term_Info)
@@ -65,32 +82,35 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	if has_left_var && has_right_var {
 		cancel_side := Side.Right
 		cancel := right_var
-		if left_var.value < right_var.value {
+		if rational_less(left_var.value, right_var.value) {
 			cancel_side = .Left
 			cancel = left_var
 		}
-		kind := cancel.value > 0 ? Move_Kind.Subtract_From_Both : Move_Kind.Add_To_Both
-		alg_push_move(&moves, Move{kind, cancel_side, cancel.node, {abs(cancel.value), true}})
+		kind :=
+			rational_is_positive(cancel.value) ? Move_Kind.Subtract_From_Both : Move_Kind.Add_To_Both
+		alg_offer(eq, &moves, Move{kind, cancel_side, cancel.node, {abs_rational(cancel.value), true}})
 	}
 
 	for side in Side {
 		c, has_const := const_term[side].?
 		_, side_has_var := var_term[side].?
-		if has_const && side_has_var && c.value != 0 {
-			kind := c.value > 0 ? Move_Kind.Subtract_From_Both : Move_Kind.Add_To_Both
-			alg_push_move(&moves, Move{kind, side, c.node, {abs(c.value), false}})
+		if has_const && side_has_var && !rational_is_zero(c.value) {
+			kind :=
+				rational_is_positive(c.value) ? Move_Kind.Subtract_From_Both : Move_Kind.Add_To_Both
+			alg_offer(eq, &moves, Move{kind, side, c.node, {abs_rational(c.value), false}})
 		}
 	}
 
 	// ---- c: "ax = c" — clear the coefficient ----
-	// −x = c reads as "multiply by −1"; |a| ≥ 2 divides, but only exactly (integer engine).
+	// −x = c reads as "multiply by −1"; any other whole a ≠ 0, 1 divides, and the
+	// result may be a fraction.
 	if moves.count == 0 && sides[0].count == 1 && sides[1].count == 1 && has_left_var {
-		rc, rc_ok := const_term[Side.Right].?
+		_, rc_ok := const_term[Side.Right].?
 		a := left_var.value
-		if rc_ok && a == -1 {
-			alg_push_move(&moves, Move{.Multiply_Both, .Left, left_var.node, {-1, false}})
-		} else if rc_ok && a != 0 && a != 1 && rc.value % a == 0 {
-			alg_push_move(&moves, Move{.Divide_Both, .Left, left_var.node, {a, true}})
+		if rc_ok && a == whole_rational(-1) {
+			alg_offer(eq, &moves, Move{.Multiply_Both, .Left, left_var.node, {a, false}})
+		} else if rc_ok && !rational_is_zero(a) && a != whole_rational(1) {
+			alg_offer(eq, &moves, Move{.Divide_Both, .Left, left_var.node, {a, true}})
 		}
 	}
 	return
@@ -280,28 +300,26 @@ alg_find_parent_link :: proc(
 alg_set_term_intrinsic_sign :: proc(eq: ^Equation, term: Expr_Id, negative: bool) -> Expr_Id {
 	switch n in alg_node(eq, term) {
 	case Num:
-		eq.nodes[term] = Num{negative ? -abs(n.value) : abs(n.value)}
+		eq.nodes[term] = Num{signed_rational(n.value, negative)}
 		return term
 	case Var:
 		if !negative { return term }
-		minus_one := alg_new(eq, Num{-1})
+		minus_one := alg_new(eq, Num{whole_rational(-1)})
 		if minus_one == NO_EXPR { return NO_EXPR }
 		return alg_new(eq, Bin{.Mul, minus_one, term})
 	case Bin:
 		if n.op == .Mul {
 			if coefficient, ok := alg_node(eq, n.left).(Num); ok {
-				eq.nodes[n.left] = Num{negative ? -abs(coefficient.value) : abs(coefficient.value)}
+				eq.nodes[n.left] = Num{signed_rational(coefficient.value, negative)}
 				return term
 			}
 			if coefficient, ok := alg_node(eq, n.right).(Num); ok {
-				eq.nodes[n.right] = Num {
-					negative ? -abs(coefficient.value) : abs(coefficient.value),
-				}
+				eq.nodes[n.right] = Num{signed_rational(coefficient.value, negative)}
 				return term
 			}
 		}
 		if !negative { return term }
-		minus_one := alg_new(eq, Num{-1})
+		minus_one := alg_new(eq, Num{whole_rational(-1)})
 		if minus_one == NO_EXPR { return NO_EXPR }
 		return alg_new(eq, Bin{.Mul, minus_one, term})
 	}
@@ -480,17 +498,17 @@ alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move
 				for existing in moves.items[:moves.count] {
 					if existing == candidate { already_listed = true; break }
 				}
-				if !already_listed { alg_push_move(moves, candidate) }
+				if !already_listed { alg_offer(eq, moves, candidate) }
 				continue
 			}
 			if t.kind != .Var && t.kind != .Const { continue }
-			kind := t.value < 0 ? Move_Kind.Add_To_Both : Move_Kind.Subtract_From_Both
-			candidate := Move{kind, side, t.node, {abs(t.value), t.kind == .Var}}
+			kind := rational_is_negative(t.value) ? Move_Kind.Add_To_Both : Move_Kind.Subtract_From_Both
+			candidate := Move{kind, side, t.node, {abs_rational(t.value), t.kind == .Var}}
 			already_listed := false
 			for existing in moves.items[:moves.count] {
 				if existing == candidate { already_listed = true; break }
 			}
-			if !already_listed { alg_push_move(moves, candidate) }
+			if !already_listed { alg_offer(eq, moves, candidate) }
 		}
 	}
 }

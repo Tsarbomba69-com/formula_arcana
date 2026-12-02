@@ -12,12 +12,15 @@ Term_Kind :: enum {
 Term_Info :: struct {
 	node:  Expr_Id, // the additive term's node
 	kind:  Term_Kind,
-	value: i64, // signed constant / signed coefficient / signed multiplier
+	value: Rational, // signed constant / signed coefficient / signed multiplier
 	name:  u8, // variable letter (0 for constants)
 	inner: Expr_Id, // Group: the sum inside the brackets
 	neg:   bool, // final sign in the sum
 }
 
+// Coefficients and group multipliers must be whole numbers
+// constants may be any rational. Anything else, including a constant product
+// that overflows, is .Other and offers no moves.
 @(private = "package")
 alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info {
 	info := Term_Info {
@@ -26,12 +29,12 @@ alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info
 		inner = NO_EXPR,
 		neg   = alg_term_negative(eq, t),
 	}
-	sign := i64(t.neg ? -1 : 1)
+	sign := whole_rational(t.neg ? -1 : 1)
 
 	#partial switch n in alg_node(eq, t.node) {
 	case Num:
 		info.kind = .Const
-		info.value = sign * n.value
+		info.value, _ = multiply_rational(sign, n.value)
 	case Var:
 		info.kind = .Var
 		info.value = sign
@@ -42,25 +45,28 @@ alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info
 		if a, ok := l.(Num); ok {
 			#partial switch rv in r {
 			case Num:
+				product, product_ok := multiply_rational(a.value, rv.value)
+				if !product_ok { break }
 				info.kind = .Const
-				info.value = sign * a.value * rv.value
+				info.value, _ = multiply_rational(sign, product)
 			case Var:
+				if !is_integer(a.value) { break }
 				info.kind = .Var
-				info.value = sign * a.value
+				info.value, _ = multiply_rational(sign, a.value)
 				info.name = rv.name
-			case Bin: if allow_group && rv.op != .Mul {
+			case Bin: if allow_group && rv.op != .Mul && is_integer(a.value) {
 						if name, simple := alg_inner_simple(eq, n.right); simple {
 							info.kind = .Group
-							info.value = sign * a.value
+							info.value, _ = multiply_rational(sign, a.value)
 							info.inner = n.right
 							info.name = name
 						}
 					}
 			}
 		} else if lv, ok2 := l.(Var); ok2 {
-			if rn, ok3 := r.(Num); ok3 {
+			if rn, ok3 := r.(Num); ok3 && is_integer(rn.value) {
 				info.kind = .Var
-				info.value = sign * rn.value
+				info.value, _ = multiply_rational(sign, rn.value)
 				info.name = lv.name
 			}
 		}

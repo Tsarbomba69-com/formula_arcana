@@ -10,7 +10,7 @@ Spec_Kind :: enum {
 @(private = "package")
 Spec :: struct {
 	kind:  Spec_Kind,
-	value: i64, // Const / Var: signed constant or coefficient
+	value: Rational, // Const / Var: signed constant or coefficient
 	name:  u8,
 	src:   Expr_Id, // Node: term in the source equation
 	neg:   bool, // Node: final sign in the sum
@@ -30,8 +30,21 @@ spec_push :: proc(l: ^Spec_List, s: Spec) {
 }
 
 @(private = "package")
+ZERO_SPEC :: Spec {
+	kind  = .Const,
+	value = {0, 1},
+}
+
+// The magnitude of `r` with the requested sign.
+@(private = "package")
+signed_rational :: proc(r: Rational, negative: bool) -> Rational {
+	m := abs_rational(r)
+	return negative ? negate_rational(m) : m
+}
+
+@(private = "package")
 spec_negative :: proc(s: Spec) -> bool {
-	return s.kind == .Node ? s.neg : s.value < 0
+	return s.kind == .Node ? s.neg : rational_is_negative(s.value)
 }
 
 @(private = "package")
@@ -67,21 +80,21 @@ alg_copy :: proc(dst, src: ^Equation, id: Expr_Id) -> Expr_Id {
 alg_copy_signed :: proc(dst, src: ^Equation, id: Expr_Id, negative: bool) -> Expr_Id {
 	switch n in alg_node(src, id) {
 	case nil: return NO_EXPR
-	case Num: return alg_new(dst, Num{negative ? -abs(n.value) : abs(n.value)})
+	case Num: return alg_new(dst, Num{signed_rational(n.value, negative)})
 	case Var:
 		v := alg_new(dst, n)
 		if !negative { return v }
-		return alg_new(dst, Bin{.Mul, alg_new(dst, Num{-1}), v})
+		return alg_new(dst, Bin{.Mul, alg_new(dst, Num{whole_rational(-1)}), v})
 	case Bin:
 		if n.op == .Mul {
 			if a, ok := alg_node(src, n.left).(Num); ok {
-				coef := alg_new(dst, Num{negative ? -abs(a.value) : abs(a.value)})
+				coef := alg_new(dst, Num{signed_rational(a.value, negative)})
 				return alg_new(dst, Bin{.Mul, coef, alg_copy(dst, src, n.right)})
 			}
 		}
 		whole := alg_copy(dst, src, id)
 		if !negative { return whole }
-		return alg_new(dst, Bin{.Mul, alg_new(dst, Num{-1}), whole})
+		return alg_new(dst, Bin{.Mul, alg_new(dst, Num{whole_rational(-1)}), whole})
 	}
 	return NO_EXPR
 }
@@ -89,12 +102,11 @@ alg_copy_signed :: proc(dst, src: ^Equation, id: Expr_Id, negative: bool) -> Exp
 @(private = "package")
 alg_make_term :: proc(dst, src: ^Equation, s: Spec, intrinsic_neg: bool) -> Expr_Id {
 	switch s.kind {
-	case .Const: return alg_new(dst, Num{intrinsic_neg ? -abs(s.value) : abs(s.value)})
+	case .Const: return alg_new(dst, Num{signed_rational(s.value, intrinsic_neg)})
 	case .Var:
-		mag := abs(s.value)
 		v := alg_new(dst, Var{s.name != 0 ? s.name : 'x'})
-		if mag == 1 && !intrinsic_neg { return v }
-		coef := alg_new(dst, Num{intrinsic_neg ? -mag : mag})
+		if abs_rational(s.value) == whole_rational(1) && !intrinsic_neg { return v }
+		coef := alg_new(dst, Num{signed_rational(s.value, intrinsic_neg)})
 		return alg_new(dst, Bin{.Mul, coef, v})
 	case .Node: return alg_copy_signed(dst, src, s.src, intrinsic_neg)
 	}
@@ -104,7 +116,7 @@ alg_make_term :: proc(dst, src: ^Equation, s: Spec, intrinsic_neg: bool) -> Expr
 // Left-associative sum. The first term carries its own sign; later terms use Add / Sub.
 @(private = "package")
 alg_build_side :: proc(dst, src: ^Equation, specs: []Spec) -> Expr_Id {
-	if len(specs) == 0 { return alg_new(dst, Num{0}) }
+	if len(specs) == 0 { return alg_new(dst, Num{whole_rational(0)}) }
 	acc: Expr_Id
 	for s, i in specs {
 		neg := spec_negative(s)
@@ -133,32 +145,16 @@ alg_specs_text :: proc(src: ^Equation, specs: []Spec, w: ^Writer) {
 	alg_print_side(&tmp, root, w)
 }
 
-// var terms first, then the constant; zero terms vanish; an empty side becomes 0.
-@(private = "package")
-alg_normalize :: proc(specs: []Spec, name: u8) -> (out: Spec_List) {
-	var_total, const_total: i64
-	for s in specs {
-		if s.kind == .Var { var_total += s.value }
-		if s.kind == .Const { const_total += s.value }
-	}
-	if var_total != 0 { spec_push(&out, Spec{kind = .Var, value = var_total, name = name}) }
-	if const_total != 0 { spec_push(&out, Spec{kind = .Const, value = const_total}) }
-	for s in specs {
-		if s.kind == .Node { spec_push(&out, s) }
-	}
-	if out.count == 0 { spec_push(&out, Spec{kind = .Const, value = 0}) }
-	return
-}
-
 // Replaces all specs of `kind` with their sum, placed where the first one was.
+// ok == false if the sum overflows.
 @(private = "package")
-alg_combine :: proc(specs: Spec_List, kind: Spec_Kind, name: u8) -> (out: Spec_List) {
+alg_combine :: proc(specs: Spec_List, kind: Spec_Kind, name: u8) -> (out: Spec_List, ok: bool) {
 	first := -1
-	total: i64
+	total := whole_rational(0)
 	for i in 0 ..< specs.count {
 		s := specs.items[i]
 		if s.kind == kind {
-			total += s.value
+			total = add_rational(total, s.value) or_return
 			if first < 0 {
 				first = out.count
 				spec_push(&out, Spec{kind = kind, name = name}) // placeholder
@@ -169,30 +165,42 @@ alg_combine :: proc(specs: Spec_List, kind: Spec_Kind, name: u8) -> (out: Spec_L
 	}
 	if first >= 0 {
 		out.items[first].value = total
-		if total == 0 {
+		if rational_is_zero(total) {
 			for i in first ..< out.count - 1 { out.items[i] = out.items[i + 1] }
 			out.count -= 1
 		}
 	}
-	if out.count == 0 { spec_push(&out, Spec{kind = .Const, value = 0}) }
-	return
+	if out.count == 0 { spec_push(&out, ZERO_SPEC) }
+	return out, true
 }
 
+// ok == false if scaling a bracketed term overflows.
 @(private = "package")
-alg_expand_group :: proc(eq: ^Equation, g: Term_Info) -> (out: Spec_List) {
+alg_expand_group :: proc(eq: ^Equation, g: Term_Info) -> (out: Spec_List, ok: bool) {
 	list: Sum_List
 	alg_collect(eq, g.inner, false, &list)
 	for t in list.items[:list.count] {
 		ti := alg_classify(eq, t, false)
-		v := g.value * ti.value
-		if v == 0 { continue }
+		v := multiply_rational(g.value, ti.value) or_return
+		if rational_is_zero(v) { continue }
 		if ti.kind == .Var {
 			spec_push(&out, Spec{kind = .Var, value = v, name = ti.name})
 		} else {
 			spec_push(&out, Spec{kind = .Const, value = v})
 		}
 	}
-	return
+	return out, true
+}
+
+// Sums the specs of `kind`. ok == false on overflow.
+@(private = "package")
+alg_sum_specs :: proc(specs: Spec_List, kind: Spec_Kind) -> (total: Rational, ok: bool) {
+	total = whole_rational(0)
+	for i in 0 ..< specs.count {
+		s := specs.items[i]
+		if s.kind == kind { total = add_rational(total, s.value) or_return }
+	}
+	return total, true
 }
 
 // Applies `m` WITHOUT checking that it is offered (callers check).
@@ -208,25 +216,24 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 		rebuilt: Spec_List
 		for t, i in info.items[:info.count] {
 			if t.node == m.target && t.kind == .Group {
-				expanded := alg_expand_group(eq, t)
+				expanded := alg_expand_group(eq, t) or_return
 				for e in expanded.items[:expanded.count] { spec_push(&rebuilt, e) }
 			} else {
 				spec_push(&rebuilt, specs.items[i])
 			}
 		}
-		if rebuilt.count == 0 { spec_push(&rebuilt, Spec{kind = .Const, value = 0}) }
+		if rebuilt.count == 0 { spec_push(&rebuilt, ZERO_SPEC) }
 		specs^ = rebuilt
 
 	case .Combine_Constants, .Combine_Like_Terms:
 		specs := m.side == .Left ? &left : &right
 		kind: Spec_Kind = m.kind == .Combine_Constants ? .Const : .Var
-		specs^ = alg_combine(specs^, kind, name)
+		specs^ = alg_combine(specs^, kind, name) or_return
 
 	case .Add_To_Both, .Subtract_From_Both:
-		sign := i64(m.kind == .Add_To_Both ? 1 : -1)
 		extra := Spec {
 			kind  = m.operand.has_var ? .Var : .Const,
-			value = sign * m.operand.coef,
+			value = m.kind == .Add_To_Both ? m.operand.coef : negate_rational(m.operand.coef),
 			name  = m.operand.has_var ? name : 0,
 		}
 		target_specs := m.side == .Left ? &left : &right
@@ -242,18 +249,17 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 			spec_push(&kept, target_specs.items[i])
 		}
 		if !removed { return eq^, false }
-		if kept.count == 0 { spec_push(&kept, Spec{kind = .Const, value = 0}) }
+		if kept.count == 0 { spec_push(&kept, ZERO_SPEC) }
 		target_specs^ = kept
 
 		merged := false
 		for i in 0 ..< other_specs.count {
 			if other_specs.items[i].kind != extra.kind { continue }
-			other_specs.items[i].value += extra.value
-			if other_specs.items[i].value == 0 {
+			other_specs.items[i].value = add_rational(other_specs.items[i].value, extra.value) or_return
+			if rational_is_zero(other_specs.items[i].value) {
 				for j in i ..< other_specs.count - 1 { other_specs.items[j] = other_specs.items[j + 1] }
 				other_specs.count -= 1
-				if other_specs.count ==
-				   0 { spec_push(other_specs, Spec{kind = .Const, value = 0}) }
+				if other_specs.count == 0 { spec_push(other_specs, ZERO_SPEC) }
 			}
 			merged = true
 			break
@@ -273,23 +279,21 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 	case .Multiply_Both:
 		// "ax = c" × k → "(a·k)x = c·k"; offered as "−x = c" × −1, which isolates x.
 		k := m.operand.coef
-		a, c: i64
-		for s in left.items[:left.count] { if s.kind == .Var { a += s.value } }
-		for s in right.items[:right.count] { if s.kind == .Const { c += s.value } }
+		a := alg_sum_specs(left, .Var) or_return
+		c := alg_sum_specs(right, .Const) or_return
 		left = {}
-		spec_push(&left, Spec{kind = .Var, value = a * k, name = name})
+		spec_push(&left, Spec{kind = .Var, value = multiply_rational(a, k) or_return, name = name})
 		right = {}
-		spec_push(&right, Spec{kind = .Const, value = c * k})
+		spec_push(&right, Spec{kind = .Const, value = multiply_rational(c, k) or_return})
 
 	case .Divide_Both:
 		a := m.operand.coef
-		if a == 0 { return eq^, false }
-		c: i64
-		for s in right.items[:right.count] { if s.kind == .Const { c += s.value } }
+		if rational_is_zero(a) { return eq^, false }
+		c := alg_sum_specs(right, .Const) or_return
 		left = {}
-		spec_push(&left, Spec{kind = .Var, value = 1, name = name})
+		spec_push(&left, Spec{kind = .Var, value = whole_rational(1), name = name})
 		right = {}
-		spec_push(&right, Spec{kind = .Const, value = c / a})
+		spec_push(&right, Spec{kind = .Const, value = divide_rational(c, a) or_return})
 	}
 	return alg_assemble(eq, left.items[:left.count], right.items[:right.count])
 }
@@ -314,13 +318,15 @@ apply_move :: proc(eq: Equation, m: Move) -> (result: Equation, ok: bool) {
 @(private = "package")
 alg_is_contextual_balance_move :: proc(eq: ^Equation, m: Move) -> bool {
 	if m.kind != .Add_To_Both && m.kind != .Subtract_From_Both { return false }
-	if m.target == NO_EXPR || m.operand.coef < 0 { return false }
+	if m.target == NO_EXPR || rational_is_negative(m.operand.coef) { return false }
 	info := alg_analyze(eq, m.side)
 	for t in info.items[:info.count] {
 		if t.node != m.target || (t.kind != .Var && t.kind != .Const) { continue }
-		if m.operand.has_var != (t.kind == .Var) || m.operand.coef != abs(t.value) { return false }
-		if t.value < 0 && m.kind != .Add_To_Both { return false }
-		if t.value > 0 && m.kind != .Subtract_From_Both { return false }
+		if m.operand.has_var != (t.kind == .Var) || m.operand.coef != abs_rational(t.value) {
+			return false
+		}
+		if rational_is_negative(t.value) && m.kind != .Add_To_Both { return false }
+		if rational_is_positive(t.value) && m.kind != .Subtract_From_Both { return false }
 		return true
 	}
 	return false

@@ -553,15 +553,17 @@ gp_draw_balance_animation :: proc(
 	chip_buf: [24]u8
 	sign := p.adding ? "+" : "−"
 	chip_text: string
+	coef_buf: [24]u8
+	coef_text := format_rational(p.coef, coef_buf[:])
 	if p.var_name != 0 {
 		name := [1]u8{p.var_name}
-		if p.coef == 1 {
+		if p.coef == ONE {
 			chip_text = fmt.bprintf(chip_buf[:], "%s%s", sign, string(name[:]))
 		} else {
-			chip_text = fmt.bprintf(chip_buf[:], "%s%d%s", sign, p.coef, string(name[:]))
+			chip_text = fmt.bprintf(chip_buf[:], "%s%s%s", sign, coef_text, string(name[:]))
 		}
 	} else {
-		chip_text = fmt.bprintf(chip_buf[:], "%s%d", sign, p.coef)
+		chip_text = fmt.bprintf(chip_buf[:], "%s%s", sign, coef_text)
 	}
 	tile_w := gp_formula_tile_width(box, src.count)
 	chip_h := GP_TILE_H * 0.62
@@ -711,12 +713,8 @@ gp_draw_scale_animation :: proc(
 	// Factor chips, one per side.
 	chip_buf: [24]u8
 	op := p.dividing ? "÷" : "×"
-	chip_text: string
-	if p.factor < 0 {
-		chip_text = fmt.bprintf(chip_buf[:], "%s−%d", op, -p.factor)
-	} else {
-		chip_text = fmt.bprintf(chip_buf[:], "%s%d", op, p.factor)
-	}
+	factor_buf: [24]u8
+	chip_text := fmt.bprintf(chip_buf[:], "%s%s", op, format_rational(p.factor, factor_buf[:]))
 	tile_w := gp_formula_tile_width(box, src.count)
 	chip_h := GP_TILE_H * 0.62
 	chip_font := src_font * 0.85

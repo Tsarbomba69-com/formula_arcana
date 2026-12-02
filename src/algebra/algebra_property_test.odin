@@ -66,22 +66,22 @@ gen_random_side :: proc(r: ^Test_Rng, eq: ^Equation, var_name: u8, depth: int) -
 
 		switch kind_roll {
 		case 0: // constant
-				term_id = eq_push_node(eq, Num{value = rng_range_i64(r, -9, 9)})
+				term_id = eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -9, 9))})
 		case 1:
 			// variable or k*x
 			v := eq_push_node(eq, Var{name = var_name})
 			if rng_bool(r) {
-				coef := eq_push_node(eq, Num{value = rng_range_i64(r, -5, 5)})
+				coef := eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -5, 5))})
 				term_id = eq_add_bin(eq, .Mul, coef, v)
 			} else {
 				term_id = v
 			}
 		case:
 			// group k(a*x + b)
-			k := eq_push_node(eq, Num{value = rng_range_i64(r, -4, 4)})
+			k := eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -4, 4))})
 			vx := eq_push_node(eq, Var{name = var_name})
-			ax := eq_add_bin(eq, .Mul, eq_push_node(eq, Num{value = rng_range_i64(r, -4, 4)}), vx)
-			c := eq_push_node(eq, Num{value = rng_range_i64(r, -6, 6)})
+			ax := eq_add_bin(eq, .Mul, eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -4, 4))}), vx)
+			c := eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -6, 6))})
 			inner := eq_add_bin(eq, rng_bool(r) ? .Add : .Sub, ax, c)
 			term_id = eq_add_bin(eq, .Mul, k, inner)
 		}
@@ -108,7 +108,10 @@ eval_expr :: proc(eq: ^Equation, id: Expr_Id, x_val: i64) -> (val: i64, ok: bool
 		return 0, false
 	}
 	switch n in eq.nodes[id] {
-	case Num: return n.value, true
+	case Num:
+		// Whole values only; fractions are checked exactly in rational_property_test.odin.
+		if !is_integer(n.value) { return 0, false }
+		return n.value.num, true
 	case Var: return x_val, true
 	case Bin:
 		l, lok := eval_expr(eq, n.left, x_val)
@@ -142,14 +145,14 @@ is_already_isolated_var :: proc(eq: ^Equation) -> bool {
 	if left_info.count != 1 || right_info.count != 1 { return false }
 	lt := left_info.items[0]
 	rt := right_info.items[0]
-	return lt.kind == .Var && lt.value == 1 && rt.kind == .Const
+	return lt.kind == .Var && lt.value == whole_rational(1) && rt.kind == .Const
 }
 
 count_non_zero_terms :: proc(eq: ^Equation, side: Side) -> int {
 	info := alg_analyze(eq, side)
 	count := 0
 	for t in info.items[:info.count] {
-		if t.value != 0 { count += 1 }
+		if !rational_is_zero(t.value) { count += 1 }
 	}
 	return count
 }
@@ -163,12 +166,12 @@ build_linear_eq_3_terms :: proc(
 ) {
 	// Builds (a_lhs * x + c_lhs) = (b_rhs * x + c_rhs)
 	vx_l := eq_push_node(&eq, Var{name = var_name})
-	ax_l := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = a_lhs}), vx_l)
-	lhs := eq_add_bin(&eq, .Add, ax_l, eq_push_node(&eq, Num{value = c_lhs}))
+	ax_l := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(a_lhs)}), vx_l)
+	lhs := eq_add_bin(&eq, .Add, ax_l, eq_push_node(&eq, Num{value = whole_rational(c_lhs)}))
 
 	vx_r := eq_push_node(&eq, Var{name = var_name})
-	bx_r := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = b_rhs}), vx_r)
-	rhs := eq_add_bin(&eq, .Add, bx_r, eq_push_node(&eq, Num{value = c_rhs}))
+	bx_r := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(b_rhs)}), vx_r)
+	rhs := eq_add_bin(&eq, .Add, bx_r, eq_push_node(&eq, Num{value = whole_rational(c_rhs)}))
 
 	eq.lhs = lhs
 	eq.rhs = rhs
@@ -540,14 +543,14 @@ add_to_both_does_not_leap_to_final_solution :: proc(t: ^testing.T) {
 	// Construct: (-2*x - 4) + 3*x = 17
 	eq: Equation
 	x1 := eq_push_node(&eq, Var{name = 'x'})
-	t1 := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = -2}), x1)
-	c1 := eq_push_node(&eq, Num{value = 4})
+	t1 := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(-2)}), x1)
+	c1 := eq_push_node(&eq, Num{value = whole_rational(4)})
 	t1_minus_c1 := eq_add_bin(&eq, .Sub, t1, c1)
 
 	x2 := eq_push_node(&eq, Var{name = 'x'})
-	t2 := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = 3}), x2)
+	t2 := eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(3)}), x2)
 	lhs := eq_add_bin(&eq, .Add, t1_minus_c1, t2)
-	rhs := eq_push_node(&eq, Num{value = 17})
+	rhs := eq_push_node(&eq, Num{value = whole_rational(17)})
 
 	eq.lhs = lhs
 	eq.rhs = rhs
@@ -557,7 +560,7 @@ add_to_both_does_not_leap_to_final_solution :: proc(t: ^testing.T) {
 		kind = .Add_To_Both,
 		side = .Left,
 		target = c1,
-		operand = Term{coef = 4, has_var = false},
+		operand = Term{coef = whole_rational(4), has_var = false},
 	}
 
 	next_eq, ok := apply_move(eq, add_four)
@@ -672,14 +675,14 @@ prop_balance_moves_never_leap_to_solution :: proc(t: ^testing.T) {
 // ---- BDD Scenario: Divide / Multiply both sides in valid_moves -------------------
 // Feature: clearing the coefficient is the final step of a solve
 //   Rule: "ax = c" offers exactly one move: Multiply by −1 when a = −1,
-//         Divide by a when |a| ≥ 2 and a | c. It isolates x without changing
+//         Divide by a for any other integer a. It isolates x without changing
 //         the solution, and is never offered in any other shape.
 
 // Builds "a·x = c" (a = 1 → plain x).
 build_coef_eq :: proc(a, c: i64, var_name: u8 = 'x') -> (eq: Equation) {
 	v := eq_push_node(&eq, Var{name = var_name})
-	eq.lhs = a == 1 ? v : eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = a}), v)
-	eq.rhs = eq_push_node(&eq, Num{value = c})
+	eq.lhs = a == 1 ? v : eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(a)}), v)
+	eq.rhs = eq_push_node(&eq, Num{value = whole_rational(c)})
 	return
 }
 
@@ -704,23 +707,23 @@ expect_residual_scaled :: proc(t: ^testing.T, before, after: ^Equation, m: Move,
 		if m.kind == .Divide_Both {
 			testing.expectf(
 				t,
-				b == m.operand.coef * a,
+				b == m.operand.coef.num * a, // scale factors are whole
 				"seed=%d x=%d: %d != %d × %d",
 				seed,
 				x,
 				b,
-				m.operand.coef,
+				m.operand.coef.num,
 				a,
 			)
 		} else {
 			testing.expectf(
 				t,
-				a == m.operand.coef * b,
+				a == m.operand.coef.num * b,
 				"seed=%d x=%d: %d != %d × %d",
 				seed,
 				x,
 				a,
-				m.operand.coef,
+				m.operand.coef.num,
 				b,
 			)
 		}
@@ -749,7 +752,7 @@ prop_coefficient_equation_offers_exactly_one_scale_move_that_isolates_x :: proc(
 		m := moves.items[0]
 
 		want_kind := a == -1 ? Move_Kind.Multiply_Both : Move_Kind.Divide_Both
-		want_coef := a == -1 ? i64(-1) : a
+		want_coef := whole_rational(a == -1 ? -1 : a)
 		testing.expectf(t, m.kind == want_kind, "seed=%d a=%d: kind %v", seed, a, m.kind)
 		testing.expectf(
 			t,
@@ -776,30 +779,8 @@ prop_coefficient_equation_offers_exactly_one_scale_move_that_isolates_x :: proc(
 	}
 }
 
-@(test)
-prop_inexact_division_is_never_offered :: proc(t: ^testing.T) {
-	for seed in u64(8001) ..= (8000 + PROPERTY_TRIALS) {
-		rng := rng_init(seed)
-		a := rng_clearable_coef(&rng)
-		if a == -1 { continue } 	// every integer divides by −1
-		c := rng_range_i64(&rng, -50, 50)
-		if c % a == 0 { c += 1 } 	// |a| ≥ 2, so c + 1 is not a multiple
-		eq := build_coef_eq(a, c)
-
-		moves := valid_moves(eq)
-		for m in moves.items[:moves.count] {
-			testing.expectf(
-				t,
-				!is_scale_move(m),
-				"seed=%d %dx = %d: offered %v",
-				seed,
-				a,
-				c,
-				m.kind,
-			)
-		}
-	}
-}
+// prop_inexact_division_is_never_offered was removed: fractions make every
+// coefficient divisible. Superseded by P5 in rational_property_test.odin.
 
 @(test)
 prop_scale_moves_only_appear_as_the_final_step :: proc(t: ^testing.T) {

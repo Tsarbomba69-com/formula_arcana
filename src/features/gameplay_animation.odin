@@ -45,7 +45,7 @@ Gameplay_Balance_Animation :: struct {
 	source_tokens:      Token_List,
 	result_tokens:      Token_List,
 	adding:             bool, // chip reads "+c" (true) or "−c"
-	coef:               i64,
+	coef:               Rational, // magnitude of the operand: 4, 1/2
 	var_name:           u8, // 0 for a constant operand
 	target_side:        Side,
 	cancels:            bool, // the target term disappears from the result
@@ -61,7 +61,7 @@ Gameplay_Scale_Animation :: struct {
 	source_tokens:        Token_List,
 	result_tokens:        Token_List,
 	dividing:             bool, // chip reads "÷a" (true) or "×k"
-	factor:               i64,
+	factor:               Rational, // whole: the coefficient divided by, or −1
 	cancelled:            [MAX_TOKENS]bool, // coefficient tokens (sign and number) cleared by the chip
 	alignment:            Token_Alignment, // only x and = are mapped; the value morphs separately
 	value_lo, value_hi:   int, // source tokens of the right-hand value (c)
