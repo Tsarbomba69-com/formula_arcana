@@ -80,12 +80,12 @@ The gameplay screen is split by concern:
 
 | File | Responsibility |
 | --- | --- |
-| `workspace.odin` | Puzzle session: start equation and its engine-inferred target, move history, term/operator selection, valid moves for the current scope, undo/restart |
+| `workspace.odin` | Puzzle session: start formula (equation or expression) and its engine-inferred target, move history, term/operator selection, valid moves for the current scope, undo/restart |
 | `gameplay_state.odin` | Screen state, input handling, apply/undo/restart |
 | `gameplay_view.odin` | Drawing panels, formula tiles, preview, and history |
 | `gameplay_animation.odin` | Animation payload types, playback (forward/rewind) timing, and the per-move preparers |
 | `gameplay_animation_view.odin` | Drawing each animation payload and the rewind overlay |
-| `puzzles.odin` | Puzzle catalog (`PUZZLES`) and the HUD run info derived from progress |
+| `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category) and the HUD run info derived from progress |
 | `gameplay_layout.odin` | Fixed panel and formula-tile geometry |
 | `hud.odin` | Round, score, streak, and clock formatting |
 | `algebra.odin` | Compatibility façade re-exporting `src/algebra` names to feature code |

@@ -109,6 +109,7 @@ Move_Kind :: enum {
 	Subtract_From_Both,
 	Divide_Both,
 	Multiply_Both, // player-chosen: every term of both sides
+	Multiply_Constants, // evaluates one "a × b" term to a single number
 	Apply_Function, // player-chosen: the function wraps each complete side
 	Associate,
 	Commute,

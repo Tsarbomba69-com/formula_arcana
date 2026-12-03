@@ -46,6 +46,27 @@ parse_equation :: proc(src: string) -> (eq: Equation, err: Parse_Error) {
 	return eq, .None
 }
 
+// An expression with no "=" ("2 + 3 × 4"): the root lives in `lhs`, `rhs` is NO_EXPR.
+parse_expression :: proc(src: string) -> (eq: Equation, err: Parse_Error) {
+	tokens, lex_err := lex_source(src)
+	if lex_err != .None { return {}, lex_err }
+	p := Parser {
+		source = src,
+		tokens = tokens,
+		eq     = &eq,
+	}
+	eq.lhs = p_expr(&p)
+	if p.err != .None { return {}, p.err }
+	if p_peek(&p) != .End { return {}, .Unexpected_Character }
+	eq.rhs = NO_EXPR
+	return eq, .None
+}
+
+// True for an expression parsed by parse_expression (no "=", no right side).
+is_expression :: proc(eq: Equation) -> bool {
+	return eq.count > 0 && eq.rhs == NO_EXPR
+}
+
 // expr := ['+'|'-'] term (('+'|'-') term)*
 @(private = "package")
 p_expr :: proc(p: ^Parser) -> Expr_Id {

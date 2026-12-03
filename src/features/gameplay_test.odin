@@ -67,12 +67,8 @@ gp_puzzle :: proc() -> Puzzle {
 	return {
 		title           = "THE ART OF ISOLATION",
 		brief           = "Preserve equivalence. Transform the formula into its final form.",
-		category        = "ALGEBRA",
+		category        = .Algebra,
 		start           = "3(x − 4) + 8 = 2x + 17",
-		objective       = "ISOLATE THE UNKNOWN",
-		rule            = "One variable. One value. No extra terms.",
-		// The reference screenshot cuts this copy off; placeholder until the design is confirmed.
-		completion_rule = "x alone on the left, equal to a number.",
 	}
 }
 
@@ -1250,6 +1246,12 @@ given_each_commute_shape_when_the_swap_is_prepared_then_blocks_and_shape_match :
 		{"x − 3 = 5", "−3 + x = 5", .Minus_Follows_B, 0, 1, 1},
 		{"−3 + x = 5", "x − 3 = 5", .Minus_Leads_A, 0, 2, 1},
 		{"x + 2 − 3 = 5", "x − 3 + 2 = 5", .Signed_Terms, 1, 2, 2},
+		// The same shapes on the right-hand side, where the swapped terms end the
+		// formula and no suffix follows them.
+		{"x = 2x + 3", "x = 3 + 2x", .Plain, 2, 2, 1},
+		{"x = 8 − 2x", "x = −2x + 8", .Minus_Follows_B, 2, 1, 2},
+		{"x = −2x + 8", "x = 8 − 2x", .Minus_Leads_A, 2, 3, 1},
+		{"x = 3 + 2 − 5", "x = 3 − 5 + 2", .Signed_Terms, 3, 2, 2},
 	}
 	for c in cases {
 		source, source_err := parse_equation(c.source)
@@ -1762,4 +1764,212 @@ given_a_fraction_result_when_undone_then_the_integer_state_returns :: proc(t: ^t
 	buf: [LABEL_CAP * 2]u8
 	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), "2x = 7")
 	testing.expect_value(t, state.formula_animation.duration, f32(0))
+}
+
+// ============================================================================
+// Feature: category tabs filter the valid moves
+//   Rule: no tab is active on open (every move shows); a tab narrows the list
+//         to its category, clicking it again clears the filter. Tabs never
+//         navigate; a tab with no moves is dimmed but still selectable.
+// ============================================================================
+
+@(test)
+given_the_start_formula_when_no_tab_is_active_then_moves_of_every_category_are_listed :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	testing.expect(t, state.workspace.filter == nil, "no filter on open")
+	// 3(x − 4) + 8 = 2x + 17 offers only Distribute (ARITHMETIC).
+	testing.expect_value(t, state.workspace.moves.count, 1)
+}
+
+@(test)
+given_a_tab_when_clicked_then_moves_are_filtered_and_no_puzzle_opens :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+
+	navigation := gp_click(&state, state.tab_nodes[.Algebra])
+
+	testing.expect(t, navigation == nil, "tabs never navigate")
+	testing.expect_value(t, state.workspace.filter, Maybe(Category)(Category.Algebra))
+	testing.expect_value(t, state.workspace.moves.count, 0)
+	testing.expect_value(t, state.move_node_count, 0)
+
+	_ = gp_click(&state, state.tab_nodes[.Arithmetic])
+	testing.expect_value(t, state.workspace.moves.count, 1)
+	testing.expect_value(t, state.workspace.moves.items[0].kind, Move_Kind.Distribute)
+}
+
+@(test)
+given_an_active_tab_when_clicked_again_then_every_move_shows_again :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	_ = gp_click(&state, state.tab_nodes[.Logic])
+	testing.expect_value(t, state.workspace.moves.count, 0)
+
+	_ = gp_click(&state, state.tab_nodes[.Logic])
+
+	testing.expect(t, state.workspace.filter == nil, "filter cleared")
+	testing.expect_value(t, state.workspace.moves.count, 1)
+}
+
+@(test)
+given_a_filter_when_a_move_is_applied_then_the_filter_stays_on :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	_ = gp_click(&state, state.tab_nodes[.Arithmetic])
+	_ = gp_click(&state, state.tile_nodes[0]) // the grouped term
+	_ = gp_key(&state, .Confirm) // Distribute 3
+
+	testing.expect_value(t, workspace_step(&state.workspace), 1)
+	testing.expect_value(t, state.workspace.filter, Maybe(Category)(Category.Arithmetic))
+	for m in state.workspace.moves.items[:state.workspace.moves.count] {
+		testing.expect_value(t, move_category(m.kind), Category.Arithmetic)
+	}
+}
+
+@(test)
+given_a_filter_when_the_moves_panel_is_drawn_then_its_subtitle_names_the_category :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	_ = gp_click(&state, state.tab_nodes[.Algebra])
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+
+	gp_expect_all(t, &capture, {"0 valid moves · whole equation · ALGEBRA"})
+}
+
+@(test)
+given_a_move_card_when_drawn_then_it_names_the_category_of_its_move :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect(
+		t,
+		gp_has_in_order(&capture, {"RECOMMENDED", "ARITHMETIC", "Distributive property"}),
+		"the Distribute card is tagged ARITHMETIC",
+	)
+}
+
+@(test)
+given_an_algebra_puzzle_when_drawn_then_its_own_category_leads_the_brief :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect(
+		t,
+		gp_has_in_order(
+			&capture,
+			{"ALGEBRA", "Preserve equivalence. Transform the formula into its final form."},
+		),
+		"the home category precedes the brief",
+	)
+}
+
+@(test)
+given_an_arithmetic_puzzle_when_gameplay_opens_then_its_category_rules_and_goal_are_shown :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	first, _ := first_puzzle_in(.Arithmetic)
+	state := init_gameplay(&ctx, PUZZLES[first], gp_run())
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+
+	info := CATEGORIES[.Arithmetic]
+	gp_expect_all(t, &capture, {info.objective, info.rule, info.completion_rule, "14"})
+	testing.expect(t, !gp_has(&capture, "x alone on the left, equal to a number."), "no algebra rule")
+}
+
+@(test)
+given_an_arithmetic_puzzle_when_played_through_the_tiles_then_it_is_solved :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	first, _ := first_puzzle_in(.Arithmetic)
+	state := init_gameplay(&ctx, PUZZLES[first], gp_run())
+	// 2 + 3 × 4 → tiles: 2 + 3 × 4; select the product (the 3), apply Multiply.
+	_ = gp_click(&state, state.tile_nodes[2])
+	_ = gp_key(&state, .Confirm)
+	// 2 + 12 → select the 2, apply Combine constants.
+	_ = gp_click(&state, state.tile_nodes[0])
+	_ = gp_key(&state, .Confirm)
+
+	testing.expect(t, workspace_solved(&state.workspace), "2 + 3 × 4 evaluates to 14")
+}
+
+// ============================================================================
+// Feature: multiply constants animation
+//   Rule: the tiles of "a × b" (both factors and the ×) are pulled into the
+//         single number that replaces them.
+// ============================================================================
+
+@(test)
+given_a_product_when_multiplied_then_its_three_tiles_are_pulled_into_the_value :: proc(
+	t: ^testing.T,
+) {
+	source, _ := parse_expression("2 + 3 × 4")
+	moves := valid_moves(source)
+	testing.expect_value(t, moves.count, 1)
+	if moves.count != 1 { return }
+	result, _ := apply_move(source, moves.items[0])
+
+	anim, duration, ok := gameplay_prepare_product_animation(source, result, moves.items[0])
+
+	testing.expect(t, ok, "Multiply 3 × 4 should animate")
+	testing.expect_value(t, duration, GP_MAGNET_DURATION)
+	testing.expect_value(t, anim.pair_count, 3)
+	// source tiles: 2 + 3 × 4  → result tiles: 2 + 12
+	for i in 0 ..< anim.pair_count {
+		testing.expect_value(t, anim.source_indices[i], 2 + i)
+		testing.expect_value(t, anim.destination_indices[i], 2)
+	}
+}
+
+@(test)
+given_a_negative_product_on_the_right_when_multiplied_then_the_sign_stays_put :: proc(
+	t: ^testing.T,
+) {
+	source, _ := parse_equation("x = 1 − 2 × 3")
+	result, _ := parse_equation("x = 1 − 6")
+	tokens := tokenize(source)
+	// The product term owns tiles 4 .. 6 ("2 × 3"); the − before it is an operator.
+	move := Move {
+		kind   = .Multiply_Constants,
+		side   = .Right,
+		target = tokens.items[4].term,
+	}
+
+	anim, _, ok := gameplay_prepare_product_animation(source, result, move)
+
+	testing.expect(t, ok, "the product should animate")
+	testing.expect_value(t, anim.pair_count, 3)
+	testing.expect_value(t, anim.source_indices[0], 4)
+	testing.expect_value(t, anim.destination_indices[0], 4)
+}
+
+@(test)
+given_an_arithmetic_puzzle_when_multiply_is_applied_then_the_magnet_animation_plays :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	first, _ := first_puzzle_in(.Arithmetic)
+	state := init_gameplay(&ctx, PUZZLES[first], gp_run())
+	_ = gp_click(&state, state.tile_nodes[2]) // the 3 of 3 × 4
+	_ = gp_key(&state, .Confirm)
+
+	_, is_magnet := state.formula_animation.payload.(Gameplay_Magnet_Animation)
+	testing.expect(t, is_magnet, "Multiply 3 × 4 plays the magnet animation")
+	testing.expect_value(t, state.formula_animation.duration, GP_MAGNET_DURATION)
 }

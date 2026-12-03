@@ -71,13 +71,13 @@ gp_text_width :: proc(
 	return measure(text, i32(size * scale), font) / scale
 }
 
-gp_tab_rects :: proc(ox: f32) -> (rects: [4]shared.Rect) {
-	total: f32 = 8 * 3
+gp_tab_rects :: proc(ox: f32) -> (rects: [Category]shared.Rect) {
+	total: f32 = 8 * f32(len(Category) - 1)
 	for w in GP_TAB_WIDTHS { total += w }
 	x := ox + 1408 - total
-	for i in 0 ..< len(GP_TABS) {
-		rects[i] = {x, 200, GP_TAB_WIDTHS[i], 30}
-		x += GP_TAB_WIDTHS[i] + 8
+	for category in Category {
+		rects[category] = {x, 200, GP_TAB_WIDTHS[category], 30}
+		x += GP_TAB_WIDTHS[category] + 8
 	}
 	return
 }
@@ -144,23 +144,36 @@ gp_draw_title :: proc(v: ^Gp_View) {
 	ox := s.origin_x
 	title_size := gp_fit(v, s.puzzle.title, 26, 640, 16, s.fonts.display)
 	gp_text(v, s.puzzle.title, ox + 32, 210, title_size, GP_TEXT, s.fonts.display)
-	gp_text(v, s.puzzle.brief, ox + 32, 237, 14, GP_MUTED, s.fonts.ui)
+	// The puzzle's own category leads the brief; the tabs filter moves instead.
+	home := CATEGORIES[s.puzzle.category].name
+	gp_text(v, home, ox + 32, 237, 12, GP_TEAL, s.fonts.mono)
+	brief_x := ox + 32 + gp_measure(v, home, 12, s.fonts.mono) + 12
+	gp_text(v, s.puzzle.brief, brief_x, 237, 14, GP_MUTED, s.fonts.ui)
 
+	// Active = the move filter; dimmed = no valid moves of that category right now.
 	tabs := gp_tab_rects(ox)
-	for i in 0 ..< len(GP_TABS) {
-		active := GP_TABS[i] == s.puzzle.category
-		if active {
-			gp_box(v, tabs[i], GP_TEAL_FILL, GP_TEAL)
-		} else {
-			gp_box(v, tabs[i], GP_PANEL, GP_PANEL_BORDER)
+	filter, filtered := s.workspace.filter.?
+	for category in Category {
+		rect := tabs[category]
+		active := filtered && category == filter
+		has_moves := workspace_category_move_count(&s.workspace, category) > 0
+		vis := core.button_visual(s.ix, s.tab_nodes[category])
+		hovered := !active && (vis == .Hover || vis == .Pressed)
+		switch {
+		case active: gp_box(v, rect, GP_TEAL_FILL, GP_TEAL)
+		case hovered: gp_box(v, rect, GP_PANEL, GP_TEAL_DIM)
+		case: gp_box(v, rect, GP_PANEL, GP_PANEL_BORDER)
 		}
+		label_color := GP_MUTED
+		if !has_moves { label_color = GP_DISABLED }
+		if active { label_color = GP_TEAL_SOFT }
 		gp_text(
 			v,
-			GP_TABS[i],
-			tabs[i].x + tabs[i].w / 2,
-			tabs[i].y + tabs[i].h / 2,
+			CATEGORIES[category].name,
+			rect.x + rect.w / 2,
+			rect.y + rect.h / 2,
 			13,
-			active ? GP_TEAL_SOFT : GP_MUTED,
+			label_color,
 			s.fonts.mono,
 			.Center,
 		)
@@ -178,9 +191,15 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 	x := p.x + 22
 	gp_text(v, "VALID TRANSFORMATIONS", x, p.y + 33, 17, GP_TEXT, s.fonts.display)
 	buf: [64]u8
+	is_expr := w.entry_count > 0 && is_expression(workspace_current(w))
+	subtitle := format_valid_moves(w.moves.count, w.selection != nil, buf[:], is_expr)
+	filtered_buf: [96]u8
+	if filter, ok := w.filter.?; ok {
+		subtitle = fmt.bprintf(filtered_buf[:], "%s · %s", subtitle, CATEGORIES[filter].name)
+	}
 	gp_text(
 		v,
-		format_valid_moves(w.moves.count, w.selection != nil, buf[:]),
+		subtitle,
 		x,
 		p.y + 61,
 		14,
@@ -245,8 +264,18 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 		gp_text(v, "SELECTED", r.x + r.w - 16, tag_y, 12, GP_TEAL, s.fonts.mono, .End)
 	}
 
+	// The move's category, top right of the card, beside the title.
+	move := w.moves.items[index]
+	category := CATEGORIES[move_category(move.kind)].name
+	category_w := gp_measure(v, category, 11, s.fonts.mono)
+	category_color := selected ? GP_TEAL : GP_TEAL_DIM
+	chip := shared.Rect{r.x + r.w - 16 - category_w - 12, title_y - 10, category_w + 12, 20}
+	gp_outline(v, chip, 1, category_color)
+	gp_text(v, category, chip.x + chip.w / 2, title_y, 11, category_color, s.fonts.mono, .Center)
+
 	title := label_str(&view.title)
-	gp_text(v, title, x, title_y, 17, GP_TEXT, s.fonts.ui)
+	title_w := chip.x - x - 8
+	gp_text(v, title, x, title_y, gp_fit(v, title, 17, title_w, 12, s.fonts.ui), GP_TEXT, s.fonts.ui)
 	// Rules use the UI font: the math font has no → glyph.
 	rule := label_str(&view.rule)
 	gp_text(v, rule, x, rule_y, gp_fit(v, rule, 13, text_w, 10, s.fonts.ui), GP_AMBER, s.fonts.ui)
@@ -336,7 +365,7 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	gp_text(v, "+", p.x + 284, ly, 15, GP_OP_TEXT, s.fonts.math, .Center)
 	gp_text(v, "Operator", p.x + 304, ly, 14, GP_MUTED, s.fonts.ui)
 	scope :=
-		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : "SCOPE: EQUATION")
+		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : (is_expression(workspace_current(w)) ? "SCOPE: EXPRESSION" : "SCOPE: EQUATION"))
 	gp_text(v, scope, p.x + 634, ly, 12, GP_TEAL, s.fonts.mono, .End)
 	gp_hline(v, x, p.y + 261, p.w - 48, GP_DIVIDER)
 
@@ -505,8 +534,9 @@ gp_draw_goal_panel :: proc(v: ^Gp_View) {
 	solved := s.workspace.entry_count > 0 && workspace_solved(&s.workspace)
 
 	gp_text(v, "END GOAL", x, p.y + 30, 13, GP_TEAL, s.fonts.mono)
-	gp_text(v, s.puzzle.objective, x, p.y + 60, 19, GP_TEXT, s.fonts.display)
-	gp_text(v, s.puzzle.rule, x, p.y + 89, 15, GP_MUTED, s.fonts.ui)
+	category := CATEGORIES[s.puzzle.category]
+	gp_text(v, category.objective, x, p.y + 60, 19, GP_TEXT, s.fonts.display)
+	gp_text(v, category.rule, x, p.y + 89, 15, GP_MUTED, s.fonts.ui)
 
 	t := gp_rect_target(s.origin_x)
 	gp_box(v, t, {8, 44, 40, 255}, solved ? GP_GREEN : GP_TEAL, 1.5)
@@ -518,7 +548,7 @@ gp_draw_goal_panel :: proc(v: ^Gp_View) {
 	gp_text(v, "TARGET STATE", cx, t.y + 85, 12, GP_TEAL, s.fonts.mono, .Center)
 
 	gp_text(v, "COMPLETION RULE", x, p.y + 135, 13, GP_TEAL, s.fonts.mono)
-	gp_text(v, s.puzzle.completion_rule, x, p.y + 159, 14, GP_TEXT, s.fonts.ui)
+	gp_text(v, category.completion_rule, x, p.y + 159, 14, GP_TEXT, s.fonts.ui)
 }
 
 // ---- Right: history -----------------------------------------------------------------

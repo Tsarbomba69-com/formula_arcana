@@ -205,6 +205,12 @@ gameplay_move_animation :: proc(
 				after,
 				move,
 			)
+	case .Multiply_Constants:
+		animation.payload, animation.duration, ok = gameplay_prepare_product_animation(
+				before,
+				after,
+				move,
+			)
 	case .Commute:
 		animation.payload, animation.duration, ok = gameplay_prepare_swap_animation(
 				before,
@@ -302,6 +308,38 @@ gameplay_prepare_magnet_animation :: proc(
 		animation.pair_count += 1
 	}
 	if animation.pair_count == 0 { return }
+	return animation, GP_MAGNET_DURATION, true
+}
+
+// Multiply constants: the tiles of "a × b" (numbers and the × between them) are
+// pulled into the single number that replaces them. Everything before the
+// product is unchanged, so the product's first tile index is also the index of
+// its value in the result.
+gameplay_prepare_product_animation :: proc(
+	source, result: Equation,
+	move: Move,
+) -> (
+	animation: Gameplay_Magnet_Animation,
+	duration: f32,
+	ok: bool,
+) {
+	animation.source_tokens = tokenize(source)
+	animation.result_tokens = tokenize(result)
+	src, res := &animation.source_tokens, &animation.result_tokens
+	lo, hi := -1, -1
+	for i in 0 ..< src.count {
+		if src.items[i].term != move.target { continue }
+		if lo < 0 { lo = i }
+		hi = i
+	}
+	if lo < 0 || lo >= res.count || res.items[lo].kind != .Constant { return }
+	for i in lo ..= hi {
+		// Every tile of the product, including the × operator between its factors.
+		animation.source_indices[animation.pair_count] = i
+		animation.destination_indices[animation.pair_count] = lo
+		animation.pair_count += 1
+	}
+	if animation.pair_count < 2 { return }
 	return animation, GP_MAGNET_DURATION, true
 }
 
@@ -538,7 +576,8 @@ gp_match_minus_follows_b :: proc(
 			if !gp_token_is_op(src.items[op], "−") { continue }
 			for b_len in 1 ..< src.count - op {
 				end := op + b_len + 1
-				if start + a_len + b_len + 3 > res.count ||
+				// result: prefix − B + A suffix → start + 1 + b_len + 1 + a_len tokens before the suffix
+				if start + a_len + b_len + 2 > res.count ||
 				   !gp_token_is_op(res.items[start + b_len + 1], "+") ||
 				   !gp_ranges_match(src, op + 1, res, start + 1, b_len) ||
 				   !gp_ranges_match(src, start, res, start + b_len + 2, a_len) ||
@@ -571,7 +610,7 @@ gp_match_minus_leads_a :: proc(
 		for b_len in 1 ..< src.count - start - 1 {
 			plus := start + b_len + 1
 			if plus >= src.count || !gp_token_is_op(src.items[plus], "+") { continue }
-			for a_len in 1 ..< src.count - plus - 1 {
+			for a_len in 1 ..< src.count - plus { 	// A may end the formula (right-hand side)
 				end := plus + a_len + 1
 				if start + a_len + b_len + 1 > res.count ||
 				   !gp_token_is_op(res.items[start + a_len], "−") ||

@@ -26,14 +26,15 @@ Workspace :: struct {
 	entry_count:   int,
 	selection:     Maybe(Expr_Id), // selected term; nil == not a term scope
 	selected_op:   int, // selected operator token index; -1 == not an op scope
-	moves:         Move_List, // valid moves for the current scope
+	moves:         Move_List, // valid moves for the current scope and filter
 	selected_move: int, // index into `moves`
+	filter:        Maybe(Category), // nil == every category's moves
 }
 
 Workspace_Error :: enum {
 	None,
 	Invalid_Start,
-	Unsolvable, // the engine cannot infer a single "x = value" target from the start
+	Unsolvable, // the engine cannot infer a single target ("x = value" / "value") from the start
 }
 
 INITIAL_TITLE :: "Initial formula"
@@ -42,8 +43,15 @@ INITIAL_NOTE :: "Original equation from the codex."
 // ---- Construction ----------------------------------------------------------------
 
 // The target is never authored: the engine infers it from the start formula.
-workspace_init :: proc(start: string) -> (w: Workspace, err: Workspace_Error) {
-	start_eq, start_err := parse_equation(start)
+// `form` says whether `start` is an equation ("… = …") or an expression ("2 + 3 × 4").
+workspace_init :: proc(
+	start: string,
+	form := Goal_Form.Equation,
+) -> (
+	w: Workspace,
+	err: Workspace_Error,
+) {
+	start_eq, start_err := parse_start(start, form)
 	if start_err != .None { return {}, .Invalid_Start }
 	target_eq, solvable := infer_target(start_eq)
 	if !solvable { return {}, .Unsolvable }
@@ -113,6 +121,22 @@ workspace_step_selection :: proc(w: ^Workspace, delta: int) {
 	count := w.moves.count
 	if count == 0 { return }
 	w.selected_move = ((w.selected_move + delta) % count + count) % count
+}
+
+// Shows only `filter`'s moves (nil: all). Resets selected_move to 0.
+workspace_set_filter :: proc(w: ^Workspace, filter: Maybe(Category)) {
+	w.filter = filter
+	w.selected_move = 0
+	workspace_refresh(w)
+}
+
+// How many moves of `category` the current scope offers, ignoring the filter.
+workspace_category_move_count :: proc(w: ^Workspace, category: Category) -> (count: int) {
+	all := workspace_scope_moves(w)
+	for m in all.items[:all.count] {
+		if move_category(m.kind) == category { count += 1 }
+	}
+	return
 }
 
 // ---- Mutation --------------------------------------------------------------------------
@@ -196,16 +220,25 @@ workspace_has_selected_move :: proc(w: ^Workspace) -> bool {
 	return w.selected_move >= 0 && w.selected_move < w.moves.count
 }
 
-// Recomputes the move list for the current formula and scope.
+// Valid moves for the current formula and scope, before the category filter.
 // A solved puzzle never offers moves, whatever the equation domain says.
+@(private = "file")
+workspace_scope_moves :: proc(w: ^Workspace) -> (moves: Move_List) {
+	if w.entry_count <= 0 || workspace_solved(w) { return }
+	if w.selected_op >= 0 { return valid_moves_by_token(workspace_current(w), w.selected_op) }
+	return valid_moves(workspace_current(w), w.selection)
+}
+
+// Recomputes the move list for the current formula, scope and filter.
 @(private = "file")
 workspace_refresh :: proc(w: ^Workspace) {
 	w.moves = {}
-	if w.entry_count <= 0 || workspace_solved(w) { return }
-	if w.selected_op >= 0 {
-		w.moves = valid_moves_by_token(workspace_current(w), w.selected_op)
-	} else {
-		w.moves = valid_moves(workspace_current(w), w.selection)
+	all := workspace_scope_moves(w)
+	filter, filtered := w.filter.?
+	for m in all.items[:all.count] {
+		if filtered && move_category(m.kind) != filter { continue }
+		w.moves.items[w.moves.count] = m
+		w.moves.count += 1
 	}
 	if w.selected_move >= w.moves.count { w.selected_move = 0 }
 }

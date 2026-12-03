@@ -24,6 +24,7 @@ Gameplay_Action :: enum int {
 	Undo,
 	Restart,
 	Pause,
+	Category_Tab,
 }
 
 Gameplay_Fonts :: struct {
@@ -75,6 +76,7 @@ Gameplay_State :: struct {
 	undo_node:         int,
 	restart_node:      int,
 	pause_node:        int,
+	tab_nodes:         [Category]int, // category tabs: filter the valid moves
 
 	// Visuals (owned by gameplay_view.odin)
 	fonts:             Gameplay_Fonts,
@@ -97,7 +99,7 @@ init_gameplay :: proc(ctx: ^Context, puzzle: Puzzle, run: Run_Info) -> (state: G
 	state.puzzle = puzzle
 	state.run = run
 
-	workspace, err := workspace_init(puzzle.start)
+	workspace, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 	if err == .None {
 		state.workspace = workspace
 	} else {
@@ -151,7 +153,7 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 				s.ix.pressed = nil
 				continue
 			}
-			gp_handle_buttons(s, input, position)
+			if nav := gp_handle_buttons(s, input, position); nav != nil { return nav }
 		}
 	}
 	return nil
@@ -213,7 +215,11 @@ gp_handle_scrollbar :: proc(
 
 // Hover / press / release on UI buttons; a press and release on the same
 // button activates it. Move cards scrolled out of their panel are not hit.
-gp_handle_buttons :: proc(s: ^Gameplay_State, input: shared.Mouse_Input, position: shared.Vec2) {
+gp_handle_buttons :: proc(
+	s: ^Gameplay_State,
+	input: shared.Mouse_Input,
+	position: shared.Vec2,
+) -> core.Navigation {
 	hit, over := core.ui_button_at(&s.tree, position)
 	if over &&
 	   gp_is_move_node(s, hit) &&
@@ -225,9 +231,10 @@ gp_handle_buttons :: proc(s: ^Gameplay_State, input: shared.Mouse_Input, positio
 	if input.released {
 		if pressed, ok := s.ix.pressed.?; ok {
 			s.ix.pressed = nil
-			if over && hit == pressed { gameplay_activate(s, hit) }
+			if over && hit == pressed { return gameplay_activate(s, hit) }
 		}
 	}
+	return nil
 }
 
 gameplay_rebuild :: proc(s: ^Gameplay_State) {
@@ -239,15 +246,22 @@ gameplay_rebuild :: proc(s: ^Gameplay_State) {
 	if s.tree.count > 0 { s.ix.focus = s.apply_node }
 }
 
-gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
+// Activates a button; a category tab may ask to leave for another puzzle.
+gameplay_activate :: proc(s: ^Gameplay_State, node: int) -> core.Navigation {
 	if s.paused {
 		if node == s.pause_node { s.paused = false }
-		return
+		return nil
+	}
+	for category in Category {
+		if node == s.tab_nodes[category] {
+			gameplay_toggle_filter(s, category)
+			return nil
+		}
 	}
 	for i in 0 ..< s.move_node_count {
 		if node == s.move_nodes[i] {
 			_ = workspace_select_move(&s.workspace, i)
-			return
+			return nil
 		}
 	}
 	for i in 0 ..< s.tile_node_count {
@@ -260,7 +274,7 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
 				workspace_toggle_op(&s.workspace, i)
 				gameplay_rebuild(s)
 			}
-			return
+			return nil
 		}
 	}
 	switch node {
@@ -269,6 +283,19 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) {
 	case s.restart_node: gameplay_restart(s)
 	case s.pause_node: s.paused = true
 	}
+	return nil
+}
+
+// A tab narrows the valid moves to its category; clicking the active tab again
+// shows every category's moves. A tab with no moves can still be selected.
+gameplay_toggle_filter :: proc(s: ^Gameplay_State, category: Category) {
+	if current, ok := s.workspace.filter.?; ok && current == category {
+		workspace_set_filter(&s.workspace, nil)
+	} else {
+		workspace_set_filter(&s.workspace, category)
+	}
+	s.moves_scroll_y = 0
+	gameplay_rebuild(s)
 }
 
 // Back to the puzzle's first formula with a fresh clock. When there was progress

@@ -11,11 +11,11 @@ One puzzle is fully playable: *The Art of Isolation*, `3(x − 4) + 8 = 2x + 17`
 
 Everything around that single puzzle is still a frame:
 
-- **Puzzles:** 19 of the 20 entries in `PUZZLES` ([gameplay_state.odin](../src/features/gameplay_state.odin)) have only a title and a goal: no start formula, several duplicate titles, and goals the engine cannot represent (powers, logs, boolean logic).
+- **Puzzles:** `PUZZLES` ([puzzles.odin](../src/features/puzzles.odin)) holds 6 ALGEBRA and 5 ARITHMETIC puzzles, grouped by category. Every one has a start formula; its goal is inferred by the engine. The old title-only placeholders are gone.
 - **Run loop:** solving a puzzle doesn't unlock the next one, and score and streak always stay at 0.
 - **Persistence:** `Config` and `Progress` are never saved to disk.
 - **Placeholder screens:** Settings and Archives.
-- **Category tabs:** ALGEBRA / ARITHMETIC / LOGIC / PHYSICS only highlight the current puzzle's category.
+- **Categories:** `CATEGORIES` gives each category its own completion rules and goal form (ALGEBRA: equation → `x = k`; ARITHMETIC: expression → a single number). Every move kind also belongs to a category (`move_category`: number rules are ARITHMETIC, rules about the unknown or balancing are ALGEBRA), so a puzzle can draw on several categories' moves. Each move card names its category, and the gameplay tabs filter the valid moves by category (none active = all). LOGIC and PHYSICS have no puzzles or moves yet.
 - **Engine scope:** the algebra engine handles single-variable linear equations with exact rational constants, coefficients and bracket multipliers (`3/2(x − 4)`, `x = 7/2`). A puzzle's goal is inferred from its start formula (`infer_target`), never authored. The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
 
 ## Milestones
@@ -31,7 +31,7 @@ Goal: a player can go from menu → puzzle → solved → reward → next puzzle
 - [ ] **Scoring:** define the formula (see [Scoring ideas](#scoring-and-pacing)) and update `Run_Info.score` / `streak`.
 - [ ] **Persistence:** save and load `Config` and `Progress` to a versioned file, through a host-side file service so `features` stays deterministic.
 - [ ] **Three to five real linear puzzles** that use every current move kind, so the slice can be tuned.
-- [ ] **Delete or hide placeholder puzzles** until they have start formulas. The selection screen shouldn't offer unplayable entries.
+- [x] **Delete or hide placeholder puzzles** until they have start formulas. Done: removed.
 
 ### M2: Engine breadth and content
 
@@ -50,8 +50,9 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 
 - [ ] **Archives:** a codex of rules the player has used, filled from the rule strings `printer.odin` already produces **(idea)**.
 - [ ] **Settings:** wire `Audio_Settings` / `Graphics_Settings` to the real window and (future) audio. There is no audio system yet.
-- [ ] **Category tabs become real:** each category gets its own puzzle set and its own completion rules.
-- [ ] **ARITHMETIC:** order of operations, simplifying expressions with no `=` goal. This probably fits the current engine with small extensions.
+- [x] **Category tabs become real:** each category gets its own puzzle set and its own completion rules. Done: `Category` / `CATEGORIES`, `move_category`, tabs filter the valid moves. Next: only offer moves from categories the player has unlocked.
+- [x] **ARITHMETIC:** order of operations, simplifying expressions with no `=` goal. Done: one-sided expressions (`parse_expression`, `rhs == NO_EXPR`) and a `Multiply_Constants` move that must come before Combine. Still missing: simplifying inside brackets, division, an animation for Multiply.
+- [ ] **Galaxy select screen:** replace the card grid with a galaxy: one star cluster per category, click to zoom in, one star per puzzle. Custom-drawn like gameplay (the UI tree cannot express a camera): cluster/star positions derived from `CATEGORIES` and puzzle index, a camera tween on `Tick_Input`, star/nebula sprites through `draw_texture`, world-space hit-testing, wheel zoom, and `Go_Level_Select` carrying the cluster to return to. Constellation lines would need a `draw_line` primitive (an `ABI_VERSION` bump).
 - [ ] **PHYSICS:** "solve for *a*" in `v = u + at`. Needs multi-variable support (see [technical concerns](#algebra-engine)).
 - [ ] **LOGIC:** boolean identities (De Morgan, implication). This is a different term language, so treat it as a separate engine, not an extension of `algebra`.
 

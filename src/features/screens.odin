@@ -23,6 +23,7 @@ Level_Select_State :: struct {
 	tree:         core.UI_Tree,
 	ix:           core.Interaction,
 	puzzle_nodes: [len(PUZZLES)]int,
+	grid:         Puzzle_Grid, // visual rows of cards, grouped by category (keyboard Up / Down)
 	back_node:    int,
 	font:         shared.Font_Id,
 	pressed:      Maybe(int), // used only by direct, uninitialized state callers

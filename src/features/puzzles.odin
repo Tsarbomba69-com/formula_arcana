@@ -2,87 +2,216 @@ package features
 
 import "../core"
 
-// Puzzle catalog and the HUD run info derived from campaign progress.
+// Puzzle catalog, the categories it is grouped into, and the HUD run info
+// derived from campaign progress.
 
-// One puzzle: where the formula starts and its screen copy. The goal of a puzzle
-// with a `start` is inferred by the engine (see puzzle_goal), never authored.
-Puzzle :: struct {
-	title:           string,
-	goal:            string, // display-only placeholder for entries without a `start`
-	rating:          int,
-	// Transformation screen copy
-	brief:           string, // "Preserve equivalence. …"
-	category:        string, // "ALGEBRA"
-	start:           string, // "3(x − 4) + 8 = 2x + 17"   (inferred goal: "x = 21")
-	objective:       string, // "ISOLATE THE UNKNOWN"
-	rule:            string, // "One variable. One value. No extra terms."
-	completion_rule: string, // text under "COMPLETION RULE" (cut off in the screenshot)
+// Category tabs, in display order.
+Category :: enum {
+	Algebra,
+	Arithmetic,
+	Logic,
+	Physics,
 }
 
-PUZZLES: [20]Puzzle = {
-	{
-		title           = "THE ART OF ISOLATION",
-		brief           = "Preserve equivalence. Transform the formula into its final form.",
-		category        = "ALGEBRA",
-		start           = "3/2(x − 4) + 8 = 2x + 17",
-		objective       = "ISOLATE THE UNKNOWN",
-		rule            = "One variable. One value. No extra terms.",
-		// The reference screenshot cuts this copy off; placeholder until the design is confirmed.
+// What a category's start formulas look like.
+Goal_Form :: enum {
+	Equation, // "3(x − 4) + 8 = 2x + 17" → "x = 21"
+	Expression, // "2 + 3 × 4" → "14"
+}
+
+// A category's own completion rules and goal-panel copy. Every puzzle in the
+// category shares them; the goal itself is inferred by the engine.
+Category_Info :: struct {
+	name:            string, // tab label: "ALGEBRA"
+	goal_form:       Goal_Form,
+	objective:       string, // "ISOLATE THE UNKNOWN"
+	rule:            string, // "One variable. One value. No extra terms."
+	completion_rule: string, // text under "COMPLETION RULE"
+}
+
+CATEGORIES := [Category]Category_Info {
+	.Algebra = {
+		name = "ALGEBRA",
+		goal_form = .Equation,
+		objective = "ISOLATE THE UNKNOWN",
+		rule = "One variable. One value. No extra terms.",
 		completion_rule = "x alone on the left, equal to a number.",
+	},
+	.Arithmetic = {
+		name = "ARITHMETIC",
+		goal_form = .Expression,
+		objective = "EVALUATE THE EXPRESSION",
+		rule = "Products before sums. No operations left.",
+		completion_rule = "A single number, nothing else.",
+	},
+	.Logic = {
+		name = "LOGIC",
+		goal_form = .Equation,
+		objective = "COMING SOON",
+		rule = "Boolean identities are not in the codex yet.",
+		completion_rule = "",
+	},
+	.Physics = {
+		name = "PHYSICS",
+		goal_form = .Equation,
+		objective = "COMING SOON",
+		rule = "Solving for one of many unknowns is not in the codex yet.",
+		completion_rule = "",
+	},
+}
+
+// The category a move kind belongs to. Puzzles draw on moves from several
+// categories (an algebra puzzle still combines constants), so the move cards
+// name it and the gameplay tabs filter by it.
+//   ARITHMETIC: rules that hold for plain numbers.
+//   ALGEBRA:    rules about the unknown or balancing an equation.
+move_category :: proc(kind: Move_Kind) -> Category {
+	switch kind {
+	case .Multiply_Constants, .Combine_Constants, .Distribute, .Commute, .Associate:
+		return .Arithmetic
+	case .Combine_Like_Terms,
+	     .Add_To_Both,
+	     .Subtract_From_Both,
+	     .Divide_Both,
+	     .Multiply_Both,
+	     .Apply_Function:
+		return .Algebra
+	}
+	return .Algebra
+}
+
+// One puzzle: its category, where the formula starts, and its flavour text.
+// The goal is never authored: the engine infers it from `start` (puzzle_goal).
+Puzzle :: struct {
+	title:    string,
+	category: Category,
+	start:    string, // "3(x − 4) + 8 = 2x + 17"   (inferred goal: "x = 21")
+	rating:   int,
+	brief:    string, // "Preserve equivalence. …"
+}
+
+// Grouped by category, in tab order. Indices are stable ids (Go_Gameplay,
+// Progress.unlocked), so append within a category only at the end of the list
+// until puzzle data moves out of code.
+PUZZLES := [?]Puzzle {
+	// ---- ALGEBRA ----
+	{
+		title = "THE ART OF ISOLATION",
+		category = .Algebra,
+		start = "3/2(x − 4) + 8 = 2x + 17",
+		rating = 2,
+		brief = "Preserve equivalence. Transform the formula into its final form.",
+	},
+	{
+		title = "FIRST BALANCE",
+		category = .Algebra,
+		start = "x + 7 = 12",
+		rating = 1,
+		brief = "Preserve equivalence. What you do to one side, do to the other.",
 	},
 	{
 		// Path: Distribute → Combine → Subtract 2x → Add 2 → 3x = 18 → Divide by 3.
-		title           = "CLEAR THE COEFFICIENT",
-		brief           = "Preserve equivalence. Divide away what binds the unknown.",
-		category        = "ALGEBRA",
-		start           = "5(x − 1) + 3 = 2x + 16",
-		rating          = 2,
-		objective       = "ISOLATE THE UNKNOWN",
-		rule            = "One variable. One value. No extra terms.",
-		completion_rule = "x alone on the left, equal to a number.",
+		title = "CLEAR THE COEFFICIENT",
+		category = .Algebra,
+		start = "5(x − 1) + 3 = 2x + 16",
+		rating = 2,
+		brief = "Preserve equivalence. Divide away what binds the unknown.",
+	},
+	{
+		title = "UNKNOWNS ON BOTH SIDES",
+		category = .Algebra,
+		start = "4x − 3 = 2x + 9",
+		rating = 2,
+		brief = "Preserve equivalence. Gather the unknown on one side.",
 	},
 	{
 		// Path: Distribute → Combine like terms → Subtract 6 → −x = 5 → Multiply by −1.
-		title           = "FLIP THE SIGN",
-		brief           = "Preserve equivalence. A negative unknown is not yet free.",
-		category        = "ALGEBRA",
-		start           = "3(2 − x) + 2x = 11",
-		rating          = 2,
-		objective       = "ISOLATE THE UNKNOWN",
-		rule            = "One variable. One value. No extra terms.",
-		completion_rule = "x alone on the left, equal to a number.",
+		title = "FLIP THE SIGN",
+		category = .Algebra,
+		start = "3(2 − x) + 2x = 11",
+		rating = 2,
+		brief = "Preserve equivalence. A negative unknown is not yet free.",
 	},
-	{title = "MULTIPLICATIVE IDENTITY", goal = "x * 1 = x", rating = 1},
-	{title = "DISTRIBUTIVE PROPERTY", goal = "A(B + C) = AB + AC", rating = 1},
-	{title = "COMMUTATIVE (ADD)", goal = "A + B = B + A", rating = 3},
-	{title = "POWER OF IDENTITY", goal = "1^x = 1", rating = 2},
-	{title = "ZERO POWER", goal = "x^0 = 1", rating = 1},
-	{title = "LOG OF BASE", goal = "log_a(a) = 1", rating = 3},
-	{title = "NEGATIVE POWER", goal = "x^-1 = 1/x", rating = 1},
-	{title = "DOUBLE NEGATION", goal = "-(-x) = x", rating = 1},
-	{title = "IMPLICATION RULE", goal = "A -> B = !A or B", rating = 1},
-	{title = "DE MORGAN'S LAW", goal = "!(A and B) = !A or !B", rating = 1},
-	{title = "NEGATIVE NEGATION", goal = "-x - (-x) = 0", rating = 1},
-	{title = "IMPLICATION RULE", goal = "A(B + C) = AB + AC", rating = 1},
-	{title = "IMPLICATION RULE", goal = "A(B + C) = AB + AC", rating = 1},
-	{title = "DE MORGAN'S LAW", goal = "A + B = B + A", rating = 1},
-	{title = "DE MORGAN'S LAW", goal = "A + B = B + A", rating = 1},
-	{title = "DE MORGAN'S LAW", goal = "2^0 = 1", rating = 1},
-	{title = "DE MORGAN'S LAW", goal = "x^2 = 1", rating = 1},
+	{
+		title = "THE NEGATIVE DIVISOR",
+		category = .Algebra,
+		start = "2(x + 3) = 5x − 6",
+		rating = 3,
+		brief = "Preserve equivalence. Even a negative coefficient can be divided away.",
+	},
+	// ---- ARITHMETIC ----
+	{
+		title = "ORDER OF OPERATIONS",
+		category = .Arithmetic,
+		start = "2 + 3 × 4",
+		rating = 1,
+		brief = "Products bind tighter than sums.",
+	},
+	{
+		title = "TWO PRODUCTS",
+		category = .Arithmetic,
+		start = "3 × 4 − 2 × 5",
+		rating = 1,
+		brief = "Evaluate every product before you subtract.",
+	},
+	{
+		title = "OPEN THE BRACKETS",
+		category = .Arithmetic,
+		start = "3(4 − 1) + 2",
+		rating = 2,
+		brief = "A multiplier reaches every term inside its brackets.",
+	},
+	{
+		title = "COMMON GROUND",
+		category = .Arithmetic,
+		start = "1/2 + 3/4",
+		rating = 2,
+		brief = "Fractions combine exactly.",
+	},
+	{
+		title = "HALF MEASURES",
+		category = .Arithmetic,
+		start = "6 − 2 × 1/2",
+		rating = 3,
+		brief = "A product with a fraction is still a product.",
+	},
 }
 
 FIRST_PUZZLE: Puzzle = PUZZLES[0]
 
-// Text of the puzzle's goal: the engine's target for its start formula ("x = −30"),
-// or the authored placeholder when it has none. "" when the start has no single
-// solution. The result aliases `buf`.
+// Parses a start formula in the given form (equation or expression).
+parse_start :: proc(text: string, form: Goal_Form) -> (Equation, Parse_Error) {
+	if form == .Expression { return parse_expression(text) }
+	return parse_equation(text)
+}
+
+// Parses the start formula in its category's form.
+parse_puzzle_start :: proc(puzzle: Puzzle) -> (Equation, Parse_Error) {
+	return parse_start(puzzle.start, CATEGORIES[puzzle.category].goal_form)
+}
+
+// Text of the puzzle's goal as inferred by the engine ("x = −30", "14"). ""
+// when the start does not parse or has no single solution. Aliases `buf`.
 puzzle_goal :: proc(puzzle: Puzzle, buf: []u8) -> string {
-	if puzzle.start == "" { return puzzle.goal }
-	start, err := parse_equation(puzzle.start)
+	start, err := parse_puzzle_start(puzzle)
 	if err != .None { return "" }
 	target, ok := infer_target(start)
 	if !ok { return "" }
 	return format_equation(target, buf)
+}
+
+// True when the category has at least one puzzle (LOGIC and PHYSICS do not yet).
+category_has_puzzles :: proc(category: Category) -> bool {
+	_, ok := first_puzzle_in(category)
+	return ok
+}
+
+// Index into PUZZLES of the category's first puzzle.
+first_puzzle_in :: proc(category: Category) -> (index: int, ok: bool) {
+	for puzzle, i in PUZZLES {
+		if puzzle.category == category { return i, true }
+	}
+	return -1, false
 }
 
 // Build the HUD snapshot from the persisted campaign progress. A run has one

@@ -43,13 +43,25 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 			}
 		}
 	}
+	// Order of operations: products are evaluated before any sum is combined.
+	products: [2]int
+	for side in Side {
+		s := sides[side]
+		for t in s.items[:s.count] {
+			if t.kind == .Const && t.product {
+				simplifications += 1
+				products[side] += 1
+				alg_offer(eq, &moves, Move{.Multiply_Constants, side, t.node, {}})
+			}
+		}
+	}
 	for side in Side {
 		s := sides[side]
 		consts := 0
 		for t in s.items[:s.count] {
 			if t.kind == .Const { consts += 1 }
 		}
-		if consts >= 2 {
+		if consts >= 2 && products[side] == 0 {
 			simplifications += 1
 			alg_offer(eq, &moves, Move{.Combine_Constants, side, NO_EXPR, {}})
 		}
@@ -122,7 +134,8 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 @(private = "package")
 alg_move_touches :: proc(eq: ^Equation, m: Move, term: Expr_Id) -> bool {
 	#partial switch m.kind {
-	case .Distribute, .Add_To_Both, .Subtract_From_Both: return m.target == term
+	case .Distribute, .Add_To_Both, .Subtract_From_Both, .Multiply_Constants:
+		return m.target == term
 	case .Associate, .Commute: return m.target == term
 	case .Divide_Both, .Multiply_Both: return m.target == term // the coefficient term being cleared
 	case .Apply_Function: return false // player request, never offered as a step
@@ -398,6 +411,11 @@ alg_token_touches_move :: proc(eq: ^Equation, tokens: ^Token_List, tok_idx: int,
 		return has_implicit_mul && tok.term != NO_EXPR && tok.term == m.target
 	}
 
+	// The `×` of "a × b" belongs to the product it evaluates.
+	if m.kind == .Multiply_Constants && op_text == "×" {
+		return tok_idx > 0 && tokens.items[tok_idx - 1].term == m.target
+	}
+
 	// Binary `+` or `−` between two combinable terms on the same side.
 	if tok.kind == .Operator && (op_text == "+" || op_text == MINUS) {
 		if m.kind != .Combine_Constants && m.kind != .Combine_Like_Terms {
@@ -480,6 +498,8 @@ alg_operator_token_touches :: proc(
 		// Only explicit multiplication (×) can trigger distribution—never + or −.
 		if op_text != "×" { return false }
 		return prev_term != NO_EXPR && prev_term == next_term && m.target == prev_term
+	case .Multiply_Constants:
+		return op_text == "×" && prev_term != NO_EXPR && prev_term == m.target
 	case .Commute: return alg_token_commute_target(eq, tokens, tok_idx) == m.target
 	case .Add_To_Both, .Subtract_From_Both, .Divide_Both, .Multiply_Both, .Apply_Function:
 		return false
@@ -489,7 +509,7 @@ alg_operator_token_touches :: proc(
 
 @(private = "package")
 alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move_List) {
-	if term == NO_EXPR { return }
+	if term == NO_EXPR || eq.rhs == NO_EXPR { return } 	// expressions have no sides to balance
 	for side in Side {
 		info := alg_analyze(eq, side)
 		for t in info.items[:info.count] {

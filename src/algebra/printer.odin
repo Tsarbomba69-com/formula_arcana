@@ -142,6 +142,7 @@ format_equation :: proc(eq: Equation, buf: []u8) -> string {
 		buf = buf,
 	}
 	alg_print_side(&eq, eq.lhs, &w)
+	if eq.rhs == NO_EXPR { return w_text(&w) } 	// an expression
 	w_str(&w, " = ")
 	alg_print_side(&eq, eq.rhs, &w)
 	return w_text(&w)
@@ -185,6 +186,9 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		w_signed(&w, m.operand.coef)
 	case .Combine_Constants: w_str(&w, "Combine constants")
 	case .Combine_Like_Terms: w_str(&w, "Combine like terms")
+	case .Multiply_Constants:
+		w_str(&w, "Multiply ")
+		alg_print_mag(&eq, m.target, &w)
 	case .Add_To_Both:
 		w_str(&w, "Add ")
 		w_term(&w, m.operand, name)
@@ -223,6 +227,7 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		label_set(&view.rule_2, w_text(&w))
 	case .Combine_Constants: w_str(&w, "a + b = c")
 	case .Combine_Like_Terms: w_str(&w, "ax + bx = (a + b)x")
+	case .Multiply_Constants: w_str(&w, "a × b = c")
 	case .Add_To_Both: w_str(&w, "a = b  →  a + c = b + c")
 	case .Subtract_From_Both: w_str(&w, "a = b  →  a − c = b − c")
 	case .Divide_Both: w_str(&w, "a = b  →  a ÷ c = b ÷ c")
@@ -240,6 +245,9 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		w_signed(&w, m.operand.coef)
 	case .Combine_Constants: w_str(&w, "AFTER COMBINING CONSTANTS")
 	case .Combine_Like_Terms: w_str(&w, "AFTER COMBINING LIKE TERMS")
+	case .Multiply_Constants:
+		w_str(&w, "AFTER MULTIPLYING ")
+		alg_print_mag(&eq, m.target, &w)
 	case .Add_To_Both:
 		w_str(&w, "AFTER ADDING ")
 		w_term(&w, m.operand, name)
@@ -273,6 +281,7 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		w_str(&w, "Merge the like terms on the ")
 		w_str(&w, side_word)
 		w_str(&w, ".")
+	case .Multiply_Constants: w_str(&w, "Products come before sums: evaluate it first.")
 	case .Add_To_Both, .Subtract_From_Both: if m.operand.has_var {
 				w_str(&w, "Cancel the variable on the ")
 				w_str(&w, side_word)
@@ -294,6 +303,10 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 	#partial switch m.kind {
 	case .Distribute, .Combine_Constants, .Combine_Like_Terms, .Commute:
 		if result, ok := alg_perform(&eq, m); ok {
+				out: [LABEL_CAP * 2]u8
+				w_str(&w, format_equation(result, out[:]))
+			}
+	case .Multiply_Constants: if result, ok := alg_perform(&eq, m); ok {
 				out: [LABEL_CAP * 2]u8
 				w_str(&w, format_equation(result, out[:]))
 			}
@@ -365,6 +378,14 @@ explain_move :: proc(eq: Equation, m: Move) -> (note: Label) {
 		alg_specs_text(&eq, combined.items[:combined.count], &w)
 		w_str(&w, ".")
 
+	case .Multiply_Constants:
+		alg_print_mag(&eq, m.target, &w)
+		w_str(&w, " becomes ")
+		info := alg_analyze(&eq, m.side)
+		for t in info.items[:info.count] {
+			if t.node == m.target { w_rational_mag(&w, t.value) }
+		}
+		w_str(&w, ".")
 	case .Add_To_Both:
 		w_str(&w, "Added ")
 		w_term(&w, m.operand, name)

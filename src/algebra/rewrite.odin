@@ -52,7 +52,13 @@ alg_side_specs :: proc(eq: ^Equation, side: Side) -> (out: Spec_List) {
 	info := alg_analyze(eq, side)
 	for t in info.items[:info.count] {
 		switch t.kind {
-		case .Const: spec_push(&out, Spec{kind = .Const, value = t.value})
+		case .Const:
+			if t.product {
+				// "a × b" stays written out until Multiply_Constants evaluates it.
+				spec_push(&out, Spec{kind = .Node, src = t.node, neg = t.neg})
+			} else {
+				spec_push(&out, Spec{kind = .Const, value = t.value})
+			}
 		case .Var: spec_push(&out, Spec{kind = .Var, value = t.value, name = t.name})
 		case .Group, .Other: spec_push(&out, Spec{kind = .Node, src = t.node, neg = t.neg})
 		}
@@ -133,7 +139,7 @@ alg_build_side :: proc(dst, src: ^Equation, specs: []Spec) -> Expr_Id {
 @(private = "package")
 alg_assemble :: proc(src: ^Equation, l, r: []Spec) -> (out: Equation, ok: bool) {
 	out.lhs = alg_build_side(&out, src, l)
-	out.rhs = alg_build_side(&out, src, r)
+	out.rhs = src.rhs == NO_EXPR ? NO_EXPR : alg_build_side(&out, src, r) // expressions stay one-sided
 	return out, !out.overflow
 }
 
@@ -224,6 +230,20 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 		}
 		if rebuilt.count == 0 { spec_push(&rebuilt, ZERO_SPEC) }
 		specs^ = rebuilt
+
+	case .Multiply_Constants:
+		specs := m.side == .Left ? &left : &right
+		info := alg_analyze(eq, m.side)
+		found := false
+		for t, i in info.items[:info.count] {
+			if t.node != m.target || !t.product { continue }
+			specs.items[i] = Spec {
+				kind  = .Const,
+				value = t.value,
+			}
+			found = true
+		}
+		if !found { return eq^, false }
 
 	case .Combine_Constants, .Combine_Like_Terms:
 		specs := m.side == .Left ? &left : &right
@@ -318,6 +338,7 @@ apply_move :: proc(eq: Equation, m: Move) -> (result: Equation, ok: bool) {
 @(private = "package")
 alg_is_contextual_balance_move :: proc(eq: ^Equation, m: Move) -> bool {
 	if m.kind != .Add_To_Both && m.kind != .Subtract_From_Both { return false }
+	if eq.rhs == NO_EXPR { return false } 	// an expression has no sides to balance
 	if m.target == NO_EXPR || rational_is_negative(m.operand.coef) { return false }
 	info := alg_analyze(eq, m.side)
 	for t in info.items[:info.count] {

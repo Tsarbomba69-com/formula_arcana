@@ -81,8 +81,14 @@ format_move_count :: proc(moves: int, buf: []u8) -> string {
 	return fmt.bprintf(buf, "%d MOVES", moves)
 }
 
-format_valid_moves :: proc(count: int, term_selected: bool, buf: []u8) -> string {
-	suffix := term_selected ? " · selected term" : " · whole equation"
+// `expression`: the formula has no "=" (ARITHMETIC), so the whole of it is an expression.
+format_valid_moves :: proc(
+	count: int,
+	term_selected: bool,
+	buf: []u8,
+	expression := false,
+) -> string {
+	suffix := term_selected ? " · selected term" : (expression ? " · whole expression" : " · whole equation")
 	if count == 1 {
 		return fmt.bprintf(buf, "1 valid move%s", suffix)
 	}

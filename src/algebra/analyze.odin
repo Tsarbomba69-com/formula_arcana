@@ -14,8 +14,9 @@ Term_Info :: struct {
 	kind:  Term_Kind,
 	value: Rational, // signed constant / signed coefficient / signed multiplier
 	name:  u8, // variable letter (0 for constants)
-	inner: Expr_Id, // Group: the sum inside the brackets
-	neg:   bool, // final sign in the sum
+	inner:   Expr_Id, // Group: the sum inside the brackets
+	neg:     bool, // final sign in the sum
+	product: bool, // Const written as "a × b": evaluated by Multiply_Constants first
 }
 
 // Constants, coefficients and group multipliers may be any rational. Anything
@@ -48,6 +49,7 @@ alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info
 				if !product_ok { break }
 				info.kind = .Const
 				info.value, _ = multiply_rational(sign, product)
+				info.product = true
 			case Var:
 				info.kind = .Var
 				info.value, _ = multiply_rational(sign, a.value)
@@ -100,8 +102,13 @@ Side_Info :: struct {
 
 @(private = "package")
 alg_analyze :: proc(eq: ^Equation, side: Side) -> (info: Side_Info) {
+	root := side == .Left ? eq.lhs : eq.rhs
+	if root == NO_EXPR && side == .Right {
+		info.ok = true // an expression has no right side
+		return
+	}
 	list: Sum_List
-	alg_collect(eq, side == .Left ? eq.lhs : eq.rhs, false, &list)
+	alg_collect(eq, root, false, &list)
 	info.ok = !list.overflow && list.count > 0
 	for t in list.items[:list.count] {
 		ti := alg_classify(eq, t, true)

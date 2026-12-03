@@ -38,6 +38,8 @@ is_integer :: algebra.is_integer
 
 Parse_Error :: algebra.Parse_Error
 parse_equation :: algebra.parse_equation
+parse_expression :: algebra.parse_expression
+is_expression :: algebra.is_expression
 Source_Token_Kind :: algebra.Source_Token_Kind
 Source_Span :: algebra.Source_Span
 Source_Token :: algebra.Source_Token

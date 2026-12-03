@@ -387,7 +387,7 @@ expect_puzzle_ends_with :: proc(
 ) {
 	puzzle, found := puzzle_titled(t, title, loc)
 	if !found { return }
-	w, err := workspace_init(puzzle.start)
+	w, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 	testing.expect_value(t, err, Workspace_Error.None, loc)
 	if err != .None { return }
 
@@ -428,12 +428,11 @@ given_the_art_of_isolation_puzzle_when_played_by_selecting_terms_then_it_ends_wi
 }
 
 @(test)
-given_every_catalog_puzzle_with_a_start_when_played_by_selecting_terms_then_its_inferred_goal_is_reached :: proc(
+given_every_catalog_puzzle_when_played_by_selecting_terms_then_its_inferred_goal_is_reached :: proc(
 	t: ^testing.T,
 ) {
 	for puzzle in PUZZLES {
-		if puzzle.start == "" { continue }
-		w, err := workspace_init(puzzle.start)
+		w, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 		testing.expectf(t, err == .None, "%q: %v", puzzle.title, err)
 		if err != .None { continue }
 		play_by_term_selection(t, &w)
@@ -454,4 +453,120 @@ given_a_move_is_applied_when_history_is_inspected_then_the_entry_remembers_that_
 
 	testing.expect(t, workspace_apply(&w), "Distribute 3 should apply")
 	testing.expect_value(t, w.entries[1].move, move)
+}
+
+// ============================================================================
+// Feature: categories own their puzzles and completion rules
+// ============================================================================
+
+@(test)
+given_the_order_of_operations_puzzle_when_played_by_selecting_terms_then_it_ends_with_combine :: proc(
+	t: ^testing.T,
+) {
+	expect_puzzle_ends_with(t, "ORDER OF OPERATIONS", "2 + 12", "Combine constants")
+}
+
+@(test)
+given_an_arithmetic_start_when_the_workspace_opens_then_the_target_is_a_single_number :: proc(
+	t: ^testing.T,
+) {
+	w, err := workspace_init("2 + 3 × 4", .Expression)
+	testing.expect_value(t, err, Workspace_Error.None)
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(w.target, buf[:]), "14")
+	testing.expect(t, !workspace_solved(&w), "2 + 3 × 4 is not yet a number")
+}
+
+@(test)
+given_an_equation_written_as_an_expression_when_the_workspace_opens_then_the_start_is_invalid :: proc(
+	t: ^testing.T,
+) {
+	_, err := workspace_init("x + 1 = 2", .Expression)
+	testing.expect_value(t, err, Workspace_Error.Invalid_Start)
+}
+
+@(test)
+given_every_category_when_its_copy_is_read_then_name_objective_and_rule_are_set :: proc(
+	t: ^testing.T,
+) {
+	for info, category in CATEGORIES {
+		testing.expectf(t, info.name != "", "%v: name", category)
+		testing.expectf(t, info.objective != "", "%v: objective", category)
+		testing.expectf(t, info.rule != "", "%v: rule", category)
+		if category_has_puzzles(category) {
+			testing.expectf(t, info.completion_rule != "", "%v: completion rule", category)
+		}
+	}
+}
+
+@(test)
+given_the_catalog_when_categories_are_listed_then_algebra_and_arithmetic_have_puzzles :: proc(
+	t: ^testing.T,
+) {
+	testing.expect(t, category_has_puzzles(.Algebra), "ALGEBRA has puzzles")
+	testing.expect(t, category_has_puzzles(.Arithmetic), "ARITHMETIC has puzzles")
+	testing.expect(t, !category_has_puzzles(.Logic), "LOGIC is coming soon")
+	testing.expect(t, !category_has_puzzles(.Physics), "PHYSICS is coming soon")
+	// Grouped by category in tab order, so each category is one contiguous run.
+	for i in 1 ..< len(PUZZLES) {
+		testing.expectf(
+			t,
+			PUZZLES[i - 1].category <= PUZZLES[i].category,
+			"%q is out of category order",
+			PUZZLES[i].title,
+		)
+	}
+}
+
+@(test)
+given_every_catalog_puzzle_when_its_goal_is_read_then_the_engine_infers_one :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		buf: [LABEL_CAP]u8
+		testing.expectf(t, puzzle_goal(puzzle, buf[:]) != "", "%q: no goal", puzzle.title)
+	}
+	buf: [LABEL_CAP]u8
+	first, _ := first_puzzle_in(.Arithmetic)
+	testing.expect_value(t, puzzle_goal(PUZZLES[first], buf[:]), "14")
+}
+
+@(test)
+given_every_move_kind_when_its_category_is_read_then_numbers_are_arithmetic_and_balance_is_algebra :: proc(
+	t: ^testing.T,
+) {
+	arithmetic := [?]Move_Kind {
+		.Multiply_Constants,
+		.Combine_Constants,
+		.Distribute,
+		.Commute,
+		.Associate,
+	}
+	algebra := [?]Move_Kind {
+		.Combine_Like_Terms,
+		.Add_To_Both,
+		.Subtract_From_Both,
+		.Divide_Both,
+		.Multiply_Both,
+		.Apply_Function,
+	}
+	for kind in arithmetic { testing.expect_value(t, move_category(kind), Category.Arithmetic) }
+	for kind in algebra { testing.expect_value(t, move_category(kind), Category.Algebra) }
+}
+
+@(test)
+given_the_reference_state_when_counted_by_category_then_the_filter_lists_exactly_those_moves :: proc(
+	t: ^testing.T,
+) {
+	w, _ := workspace_init(REFERENCE)
+	// 3x − 4 = 2x + 17 offers Subtract 2x, Add 4 and Subtract 17: all ALGEBRA.
+	testing.expect_value(t, workspace_category_move_count(&w, .Algebra), 3)
+	testing.expect_value(t, workspace_category_move_count(&w, .Arithmetic), 0)
+
+	workspace_set_filter(&w, Category.Arithmetic)
+	testing.expect_value(t, w.moves.count, 0)
+	testing.expect_value(t, workspace_category_move_count(&w, .Algebra), 3) // ignores the filter
+
+	workspace_set_filter(&w, nil)
+	testing.expect_value(t, w.moves.count, 3)
 }

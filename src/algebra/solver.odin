@@ -19,10 +19,12 @@ solve :: proc(start, target: Equation) -> Solver_Result {
 	return {status = .Search_Not_Implemented}
 }
 
-// The target state of a single-variable linear equation: "x = value".
-// Both sides are reduced to a·x + b (brackets expanded) and solved exactly.
-// ok == false when the engine does not understand a term, the equation has no
-// variable, no unique solution (0x = c), or the arithmetic overflows.
+// The target state of a puzzle start, inferred exactly:
+//   equation   → "x = value": both sides reduced to a·x + b (brackets expanded) and solved.
+//   expression → "value": the single number it evaluates to.
+// ok == false when the engine does not understand a term, an equation has no
+// variable or no unique solution (0x = c), an expression has a variable, or the
+// arithmetic overflows.
 infer_target :: proc(start: Equation) -> (target: Equation, ok: bool) {
 	eq := start
 	if eq.count == 0 || eq.overflow { return }
@@ -51,6 +53,11 @@ infer_target :: proc(start: Equation) -> (target: Equation, ok: bool) {
 		}
 		coef[side] = alg_sum_specs(specs, .Var) or_return
 		constant[side] = alg_sum_specs(specs, .Const) or_return
+	}
+	if start.rhs == NO_EXPR {
+		if name != 0 { return } 	// expressions are pure arithmetic
+		value := [1]Spec{{kind = .Const, value = constant[Side.Left]}}
+		return alg_assemble(&eq, value[:], nil)
 	}
 	if name == 0 { return }
 

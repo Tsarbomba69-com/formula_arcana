@@ -65,8 +65,13 @@ GP_HISTORY_CARD_STEP :: f32(126)
 GP_HISTORY_CARD_H :: f32(108)
 GP_HISTORY_CONTENT_TAIL :: f32(3)
 
-GP_TABS := [4]string{"ALGEBRA", "ARITHMETIC", "LOGIC", "PHYSICS"}
-GP_TAB_WIDTHS := [4]f32{96, 110, 78, 90}
+// Tab labels come from CATEGORIES; widths fit each label.
+GP_TAB_WIDTHS := [Category]f32 {
+	.Algebra    = 96,
+	.Arithmetic = 110,
+	.Logic      = 78,
+	.Physics    = 90,
+}
 
 GP_FOOTNOTE :: "Only equivalence-preserving moves are listed."
 // Rebuilds tree + node indices from state. Called on init, resize and after every change.
@@ -85,6 +90,7 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	s.undo_node = 0
 	s.restart_node = 0
 	s.pause_node = 0
+	s.tab_nodes = {}
 
 	// Add interactive nodes in drawing order. Rectangles are in design units;
 	// the painter reads these same rectangles and scales them for the renderer.
@@ -105,6 +111,12 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	s.undo_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Undo)})
 	s.restart_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Restart)})
 	s.pause_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Pause)})
+	for category in Category {
+		s.tab_nodes[category] = core.ui_add(
+			&s.tree,
+			core.Button{action = int(Gameplay_Action.Category_Tab)},
+		)
+	}
 
 	for index in 0 ..< s.move_node_count {
 		s.tree.nodes[s.move_nodes[index]].rect = gp_move_card_rect(
@@ -132,6 +144,10 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	s.tree.nodes[s.undo_node].rect = gp_rect_undo(s.origin_x)
 	s.tree.nodes[s.restart_node].rect = gp_rect_restart(s.origin_x)
 	s.tree.nodes[s.pause_node].rect = gp_rect_pause(s.origin_x)
+	tabs := gp_tab_rects(s.origin_x)
+	for category in Category {
+		s.tree.nodes[s.tab_nodes[category]].rect = tabs[category]
+	}
 }
 
 // Each tile node and token share the same array index. Nodes are added in the
