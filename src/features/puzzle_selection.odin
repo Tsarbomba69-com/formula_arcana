@@ -318,8 +318,9 @@ draw_puzzle_select :: proc(state: ^Level_Select_State, ctx: Context) {
 			{230, 235, 240, 255},
 			state.font,
 		)
+		goal_buf: [LABEL_CAP]u8
 		ctx.renderer.draw_text(
-			PUZZLES[index].goal,
+			puzzle_goal(PUZZLES[index], goal_buf[:]),
 			{(rect.x + 54) * scale, (rect.y + 34) * scale},
 			i32(13 * scale),
 			{230, 235, 240, 255},

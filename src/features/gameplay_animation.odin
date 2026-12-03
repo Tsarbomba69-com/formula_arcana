@@ -54,14 +54,14 @@ Gameplay_Balance_Animation :: struct {
 	alignment:          Token_Alignment, // surviving source tokens glide, the rest fade
 }
 
-// Divide / Multiply both sides on "ax = c": a "÷a" / "×−1" chip attaches beneath
+// Divide / Multiply both sides on "ax = c": a "÷a" / "×k" chip attaches beneath
 // each side, annihilates the coefficient (and its sign) on the left, merges into
 // the constant on the right (c → c/a), then the formula reflows into "x = …".
 Gameplay_Scale_Animation :: struct {
 	source_tokens:        Token_List,
 	result_tokens:        Token_List,
 	dividing:             bool, // chip reads "÷a" (true) or "×k"
-	factor:               Rational, // whole: the coefficient divided by, or −1
+	factor:               Rational, // the coefficient divided by, or the reciprocal multiplied by
 	cancelled:            [MAX_TOKENS]bool, // coefficient tokens (sign and number) cleared by the chip
 	alignment:            Token_Alignment, // only x and = are mapped; the value morphs separately
 	value_lo, value_hi:   int, // source tokens of the right-hand value (c)

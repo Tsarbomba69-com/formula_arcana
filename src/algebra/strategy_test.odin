@@ -124,18 +124,44 @@ given_a_move_when_described_then_heading_is_uppercase_but_the_variable_stays_low
 }
 
 @(test)
-given_variables_on_both_sides_when_the_left_coefficient_is_smaller_then_the_left_variable_is_cancelled :: proc(
+given_variables_on_both_sides_when_the_left_coefficient_is_smaller_then_the_right_variable_is_still_cancelled :: proc(
 	t: ^testing.T,
 ) {
+	// Cancelling 2x would strand x on the right, where no move can solve it.
 	eq := parse_ok(t, "2x + 1 = 5x − 3")
 	moves := valid_moves(eq)
 
 	testing.expect_value(t, moves.count, 3)
-	titles := [?]string{"Subtract 2x", "Subtract 1", "Add 3"}
+	titles := [?]string{"Subtract 5x", "Subtract 1", "Add 3"}
 	for i in 0 ..< min(moves.count, len(titles)) {
 		expect_label(t, title_of(eq, moves.items[i]), titles[i])
 	}
-	expect_label(t, describe_move(eq, moves.items[0]).hint, "Cancel the variable on the left.")
+	expect_label(t, describe_move(eq, moves.items[0]).hint, "Cancel the variable on the right.")
+}
+
+@(test)
+given_a_smaller_left_coefficient_when_the_first_move_is_always_taken_then_the_inferred_target_is_reached :: proc(
+	t: ^testing.T,
+) {
+	for start in ([?]string{"2x + 1 = 5x − 3", "3/2(x − 4) + 8 = 2x + 17"}) {
+		eq := parse_ok(t, start)
+		target, ok := infer_target(eq)
+		testing.expectf(t, ok, "%q: target", start)
+		for _ in 0 ..< 16 {
+			if is_solved(eq, target) { break }
+			moves := valid_moves(eq)
+			if moves.count == 0 { break }
+			eq, _ = apply_move(eq, moves.items[0])
+		}
+		buf: [LABEL_CAP * 2]u8
+		testing.expectf(
+			t,
+			is_solved(eq, target),
+			"%q: stuck at %q",
+			start,
+			format_equation(eq, buf[:]),
+		)
+	}
 }
 
 @(test)
@@ -404,6 +430,8 @@ given_coefficient_equations_with_fractions_when_moves_are_listed_then_the_final_
 		{"2x = 7", 1, .Divide_Both, "Divide by 2"},
 		{"3x = 1/2", 1, .Divide_Both, "Divide by 3"},
 		{"−x = 7/2", 1, .Multiply_Both, "Multiply by −1"},
+		{"−1/2x = 15", 1, .Multiply_Both, "Multiply by −2"}, // fractions multiply by the reciprocal
+		{"3/2x = 6", 1, .Multiply_Both, "Multiply by 2/3"},
 		{"x = 7/2", 0, {}, ""},
 	}
 	for c in cases {

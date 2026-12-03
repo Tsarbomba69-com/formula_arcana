@@ -8,7 +8,7 @@ package features
 // array of Equation snapshots, so undo is just "forget the last entry".
 //
 // Depends only on the equation domain:
-//   parse_equation, valid_moves, apply_move, describe_move, explain_move, is_solved
+//   parse_equation, infer_target, valid_moves, apply_move, describe_move, explain_move, is_solved
 // ============================================================================
 
 MAX_HISTORY :: 16 // entry 0 is the initial formula, so at most 15 moves
@@ -33,7 +33,7 @@ Workspace :: struct {
 Workspace_Error :: enum {
 	None,
 	Invalid_Start,
-	Invalid_Target,
+	Unsolvable, // the engine cannot infer a single "x = value" target from the start
 }
 
 INITIAL_TITLE :: "Initial formula"
@@ -41,11 +41,12 @@ INITIAL_NOTE :: "Original equation from the codex."
 
 // ---- Construction ----------------------------------------------------------------
 
-workspace_init :: proc(start, target: string) -> (w: Workspace, err: Workspace_Error) {
+// The target is never authored: the engine infers it from the start formula.
+workspace_init :: proc(start: string) -> (w: Workspace, err: Workspace_Error) {
 	start_eq, start_err := parse_equation(start)
 	if start_err != .None { return {}, .Invalid_Start }
-	target_eq, target_err := parse_equation(target)
-	if target_err != .None { return {}, .Invalid_Target }
+	target_eq, solvable := infer_target(start_eq)
+	if !solvable { return {}, .Unsolvable }
 
 	w.start = start_eq
 	w.target = target_eq

@@ -97,7 +97,7 @@ init_gameplay :: proc(ctx: ^Context, puzzle: Puzzle, run: Run_Info) -> (state: G
 	state.puzzle = puzzle
 	state.run = run
 
-	workspace, err := workspace_init(puzzle.start, puzzle.goal)
+	workspace, err := workspace_init(puzzle.start)
 	if err == .None {
 		state.workspace = workspace
 	} else {

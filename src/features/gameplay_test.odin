@@ -69,7 +69,6 @@ gp_puzzle :: proc() -> Puzzle {
 		brief           = "Preserve equivalence. Transform the formula into its final form.",
 		category        = "ALGEBRA",
 		start           = "3(x − 4) + 8 = 2x + 17",
-		goal            = "x = 21",
 		objective       = "ISOLATE THE UNKNOWN",
 		rule            = "One variable. One value. No extra terms.",
 		// The reference screenshot cuts this copy off; placeholder until the design is confirmed.
@@ -1074,7 +1073,7 @@ given_3x_equals_18_on_screen_when_divide_is_applied_then_the_scale_animation_pla
 ) {
 	ctx := gp_context()
 	puzzle := gp_puzzle()
-	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	puzzle.start = "3x = 18"
 	state := init_gameplay(&ctx, puzzle, gp_run())
 
 	_ = gp_click(&state, state.tile_nodes[0]) // the 3 of 3x
@@ -1102,7 +1101,7 @@ given_3x_equals_18_on_screen_when_divide_is_applied_then_the_scale_animation_pla
 @(private = "file")
 gp_open_divide :: proc(t: ^testing.T, ctx: ^Context) -> Gameplay_State {
 	puzzle := gp_puzzle()
-	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	puzzle.start = "3x = 18"
 	state := init_gameplay(ctx, puzzle, gp_run())
 	_ = gp_click(&state, state.tile_nodes[0]) // the 3 of 3x
 	_ = gp_key(&state, .Confirm)
@@ -1608,7 +1607,7 @@ given_a_renderer_that_refuses_layers_when_a_rewind_melts_tokens_then_the_rect_me
 given_a_forward_move_when_drawn_with_layers_then_no_melt_effect_is_used :: proc(t: ^testing.T) {
 	ctx := gp_layer_context()
 	puzzle := gp_puzzle()
-	puzzle.start, puzzle.goal = "3x = 18", "x = 6"
+	puzzle.start = "3x = 18"
 	state := init_gameplay(&ctx, puzzle, gp_run())
 	_ = gp_click(&state, state.tile_nodes[0])
 	_ = gp_key(&state, .Confirm)
@@ -1642,14 +1641,15 @@ given_a_token_tile_when_its_melt_area_is_computed_then_it_covers_the_tile_and_ro
 
 // ============================================================================
 // Feature: solving to a fraction
-//   Rule: fractions are ordinary constants on screen: one tile, inline "7/2",
-//         and Divide by a is always offered on "ax = c".
+//   Rule: fractions are ordinary constants on screen: one tile, drawn stacked
+//         (7 over a bar over 2, never inline "7/2"), and Divide by a is
+//         always offered on "ax = c".
 // ============================================================================
 
 @(private = "file")
 gp_open_fraction :: proc(ctx: ^Context, start: string = "2x + 1 = 8") -> Gameplay_State {
 	puzzle := gp_puzzle()
-	puzzle.start, puzzle.goal = start, "x = 7/2"
+	puzzle.start = start
 	return init_gameplay(ctx, puzzle, gp_run())
 }
 
@@ -1663,7 +1663,9 @@ given_a_fraction_goal_when_gameplay_opens_then_the_goal_card_shows_the_fraction 
 
 	gp_draw(&state, ctx, &capture)
 
-	gp_expect_all(t, &capture, {"END GOAL", "x = 7/2"})
+	gp_expect_all(t, &capture, {"END GOAL"})
+	testing.expect(t, gp_has_in_order(&capture, {"x = ", "7", "2"}), "the goal stacks 7 over 2")
+	testing.expect(t, !gp_has(&capture, "x = 7/2"), "the goal is not drawn inline")
 }
 
 // T11: the scale preparer carries the fractional result as one value tile.
@@ -1703,7 +1705,8 @@ given_2x_equals_7_when_divide_is_applied_then_the_value_morphs_into_a_fraction :
 
 	gp_tick(&state, GP_SCALE_DURATION)
 	gp_draw(&state, ctx, &capture)
-	gp_expect_all(t, &capture, {"7/2"})
+	testing.expect(t, gp_has_in_order(&capture, {"7", "2"}), "the result tile stacks 7 over 2")
+	testing.expect(t, !gp_has(&capture, "7/2"), "the result tile is not drawn inline")
 }
 
 @(test)
@@ -1741,7 +1744,8 @@ given_a_fractional_constant_when_balanced_then_the_chip_shows_the_fraction :: pr
 	capture: Gameplay_Test_Capture
 	gp_tick(&state, GP_BALANCE_DURATION * 0.3)
 	gp_draw(&state, ctx, &capture)
-	gp_expect_all(t, &capture, {"−1/2"})
+	testing.expect(t, gp_has_in_order(&capture, {"−", "1", "2"}), "the chip stacks 1 over 2 after the sign")
+	testing.expect(t, !gp_has(&capture, "−1/2"), "the chip is not drawn inline")
 }
 
 @(test)

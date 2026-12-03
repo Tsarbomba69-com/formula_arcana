@@ -344,7 +344,7 @@ gp_draw_distribution_animation :: proc(
 		gp_box(v, card, GP_TILE_CONST, GP_TEAL, 1.5)
 		multiplier_token := payload.source_tokens.items[payload.multiplier_index]
 		card_text := label_str(&multiplier_token.text)
-		gp_text(v, card_text, card_x, card_y, 20, GP_AMBER, s.fonts.math, .Center)
+		gp_math_text(v, card_text, card_x, card_y, 20, GP_AMBER, s.fonts.math, .Center)
 		return
 	}
 
@@ -600,7 +600,7 @@ gp_draw_balance_animation :: proc(
 			text := GP_AMBER
 			text[3] = fill[3]
 			gp_box(v, chip, fill, border, 1.5)
-			gp_text(v, chip_text, lx, cy, chip_font, text, s.fonts.math, .Center)
+			gp_math_text(v, chip_text, lx, cy, chip_font, text, s.fonts.math, .Center)
 		}
 
 		// Impact: a ring bursts out of the landing spot.
@@ -749,7 +749,7 @@ gp_draw_scale_animation :: proc(
 				gp_fill(v, {whole.x, whole.y + whole.h + 4, whole.w * attach, 2}, bar)
 			}
 			gp_box(v, {x - w / 2, y - h / 2, w, h}, fill, border, 1.5)
-			gp_text(v, chip_text, x, y, chip_font, text, s.fonts.math, .Center)
+			gp_math_text(v, chip_text, x, y, chip_font, text, s.fonts.math, .Center)
 		}
 
 		// Impact: the coefficient collapses to 1 on the left; the value transforms on the right.

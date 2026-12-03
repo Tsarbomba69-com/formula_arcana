@@ -16,7 +16,7 @@ Everything around that single puzzle is still a frame:
 - **Persistence:** `Config` and `Progress` are never saved to disk.
 - **Placeholder screens:** Settings and Archives.
 - **Category tabs:** ALGEBRA / ARITHMETIC / LOGIC / PHYSICS only highlight the current puzzle's category.
-- **Engine scope:** the algebra engine handles single-variable linear equations with whole-number coefficients and exact fractional constants (`x = 7/2`). The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
+- **Engine scope:** the algebra engine handles single-variable linear equations with exact rational constants, coefficients and bracket multipliers (`3/2(x − 4)`, `x = 7/2`). A puzzle's goal is inferred from its start formula (`infer_target`), never authored. The `solve` procedure only recognises an already-solved equation (`Search_Not_Implemented` otherwise).
 
 ## Milestones
 
@@ -97,7 +97,7 @@ Generate puzzles backward: start from `x = k` and apply random inverse moves, th
 ### Algebra engine
 
 - **Fixed capacities:** `MAX_TOKENS = 24`, `MAX_NODES = 64`, `MAX_MOVES = 8`, `MAX_TERMS = 16`, `MAX_HISTORY = 16`. A two-sided equation with a few grouped terms gets close to 24 tokens. Overflow needs a defined player-facing behavior (refuse the move with a message), and capacities should be checked when puzzles are loaded.
-- **Arithmetic:** constants are exact `Rational` values (`i64` numerator and denominator), and every move's arithmetic is checked: a move that would overflow is not offered. Coefficients are still whole numbers until *Rational expressions* lands.
+- **Arithmetic:** constants are exact `Rational` values (`i64` numerator and denominator), and every move's arithmetic is checked: a move that would overflow is not offered. Coefficients may be fractions too; a fractional coefficient is cleared by multiplying by its reciprocal. Variables inside a denominator wait for *Rational expressions*.
 - **Single-variable assumption:** `alg_all_moves` bails out when it sees a second variable letter. PHYSICS and any "solve for" puzzle need this lifted.
 - **Recommender vs. legality:** `alg_all_moves` answers "what do we suggest?". Contextual balance and commute moves are patched in separately. The player-chosen transformation API should become the single legality check, so the recommender only does recommending.
 

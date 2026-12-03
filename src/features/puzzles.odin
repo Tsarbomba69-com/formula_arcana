@@ -4,14 +4,16 @@ import "../core"
 
 // Puzzle catalog and the HUD run info derived from campaign progress.
 
-// One puzzle: where the formula starts, the goal it must reach, and its screen copy.
+// One puzzle: where the formula starts and its screen copy. The goal of a puzzle
+// with a `start` is inferred by the engine (see puzzle_goal), never authored.
 Puzzle :: struct {
-	title, goal:     string,
+	title:           string,
+	goal:            string, // display-only placeholder for entries without a `start`
 	rating:          int,
 	// Transformation screen copy
 	brief:           string, // "Preserve equivalence. …"
 	category:        string, // "ALGEBRA"
-	start:           string, // "3(x − 4) + 8 = 2x + 17"   (goal = "x = 21")
+	start:           string, // "3(x − 4) + 8 = 2x + 17"   (inferred goal: "x = 21")
 	objective:       string, // "ISOLATE THE UNKNOWN"
 	rule:            string, // "One variable. One value. No extra terms."
 	completion_rule: string, // text under "COMPLETION RULE" (cut off in the screenshot)
@@ -22,8 +24,7 @@ PUZZLES: [20]Puzzle = {
 		title           = "THE ART OF ISOLATION",
 		brief           = "Preserve equivalence. Transform the formula into its final form.",
 		category        = "ALGEBRA",
-		start           = "3(x − 4) + 8 = 2x + 17",
-		goal            = "x = 21",
+		start           = "3/2(x − 4) + 8 = 2x + 17",
 		objective       = "ISOLATE THE UNKNOWN",
 		rule            = "One variable. One value. No extra terms.",
 		// The reference screenshot cuts this copy off; placeholder until the design is confirmed.
@@ -35,7 +36,6 @@ PUZZLES: [20]Puzzle = {
 		brief           = "Preserve equivalence. Divide away what binds the unknown.",
 		category        = "ALGEBRA",
 		start           = "5(x − 1) + 3 = 2x + 16",
-		goal            = "x = 6",
 		rating          = 2,
 		objective       = "ISOLATE THE UNKNOWN",
 		rule            = "One variable. One value. No extra terms.",
@@ -47,7 +47,6 @@ PUZZLES: [20]Puzzle = {
 		brief           = "Preserve equivalence. A negative unknown is not yet free.",
 		category        = "ALGEBRA",
 		start           = "3(2 − x) + 2x = 11",
-		goal            = "x = −5",
 		rating          = 2,
 		objective       = "ISOLATE THE UNKNOWN",
 		rule            = "One variable. One value. No extra terms.",
@@ -73,6 +72,18 @@ PUZZLES: [20]Puzzle = {
 }
 
 FIRST_PUZZLE: Puzzle = PUZZLES[0]
+
+// Text of the puzzle's goal: the engine's target for its start formula ("x = −30"),
+// or the authored placeholder when it has none. "" when the start has no single
+// solution. The result aliases `buf`.
+puzzle_goal :: proc(puzzle: Puzzle, buf: []u8) -> string {
+	if puzzle.start == "" { return puzzle.goal }
+	start, err := parse_equation(puzzle.start)
+	if err != .None { return "" }
+	target, ok := infer_target(start)
+	if !ok { return "" }
+	return format_equation(target, buf)
+}
 
 // Build the HUD snapshot from the persisted campaign progress. A run has one
 // round per puzzle; unlocked levels mark how far the player has progressed.

@@ -119,7 +119,7 @@ Move_Kinds :: bit_set[Move_Kind]
 // 2x == {2, true}; 4 == {4, false}. Balance moves: always the magnitude added / subtracted.
 // Divide_Both / Multiply_Both: the (signed) coefficient divided / multiplied by. Distribute: the signed multiplier.
 Term :: struct {
-	coef:    Rational, // whole for variable terms and Divide / Multiply factors
+	coef:    Rational, // any rational, including variable coefficients
 	has_var: bool,
 }
 

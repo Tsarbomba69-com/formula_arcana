@@ -367,7 +367,7 @@ gp_draw_formula_token :: proc(
 	color[3], fill[3] = alpha, alpha
 	if draw_tile && has_tile { gp_fill(v, r, fill) }
 	font := token.kind == .Variable ? s.fonts.math_italic : s.fonts.math
-	gp_text(v, text, cx, cy, font_size, color, font, .Center)
+	gp_math_text(v, text, cx, cy, font_size, color, font, .Center)
 }
 
 // Glyph colour and tile fill per token kind. Variables and parentheses have no tile.
@@ -402,7 +402,7 @@ gp_draw_tiles :: proc(v: ^Gp_View) {
 		switch token.kind {
 		case .Constant:
 			gp_fill(v, r, GP_TILE_CONST)
-			gp_text(v, text, cx, cy, fs, GP_AMBER, s.fonts.math, .Center)
+			gp_math_text(v, text, cx, cy, fs, GP_AMBER, s.fonts.math, .Center)
 		case .Operator:
 			gp_fill(v, r, GP_TILE_OP)
 			gp_text(v, text, cx, cy, fs, GP_OP_TEXT, s.fonts.math, .Center)
@@ -456,10 +456,10 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 	avail := r.x - 16 - x
 	note_w: f32 = 0
 	if show_note { note_w = gp_measure(v, EQUIVALENCE_NOTE, 13, s.fonts.ui) + NOTE_GAP }
-	result_size := gp_fit(v, result, 32, avail - note_w, 16, s.fonts.math)
-	gp_text(v, result, x, p.y + 326, result_size, GP_TEAL_SOFT, s.fonts.math)
+	result_size := gp_math_fit(v, result, 32, avail - note_w, 16, s.fonts.math)
+	gp_math_text(v, result, x, p.y + 326, result_size, GP_TEAL_SOFT, s.fonts.math)
 	if show_note {
-		note_x := x + gp_measure(v, result, result_size, s.fonts.math) + NOTE_GAP
+		note_x := x + gp_math_measure(v, result, result_size, s.fonts.math) + NOTE_GAP
 		gp_text(v, EQUIVALENCE_NOTE, note_x, p.y + 330, 13, GP_MUTED, s.fonts.ui)
 	}
 	fill, border, label := shared.Color{14, 70, 78, 255}, GP_TEAL, GP_TEXT
@@ -511,8 +511,10 @@ gp_draw_goal_panel :: proc(v: ^Gp_View) {
 	t := gp_rect_target(s.origin_x)
 	gp_box(v, t, {8, 44, 40, 255}, solved ? GP_GREEN : GP_TEAL, 1.5)
 	cx := t.x + t.w / 2
-	goal_size := gp_fit(v, s.puzzle.goal, 42, t.w - 24, 20, s.fonts.math)
-	gp_text(v, s.puzzle.goal, cx, t.y + 47, goal_size, GP_TEAL_SOFT, s.fonts.math, .Center)
+	goal_buf: [LABEL_CAP]u8
+	goal := format_equation(s.workspace.target, goal_buf[:]) // inferred by the engine
+	goal_size := gp_math_fit(v, goal, 42, t.w - 24, 20, s.fonts.math)
+	gp_math_text(v, goal, cx, t.y + 47, goal_size, GP_TEAL_SOFT, s.fonts.math, .Center)
 	gp_text(v, "TARGET STATE", cx, t.y + 85, 12, GP_TEAL, s.fonts.mono, .Center)
 
 	gp_text(v, "COMPLETION RULE", x, p.y + 135, 13, GP_TEAL, s.fonts.mono)
@@ -598,8 +600,8 @@ gp_draw_history_card :: proc(v: ^Gp_View, index, slot: int) {
 
 	ebuf: [LABEL_CAP * 2]u8
 	text := format_equation(entry.equation, ebuf[:])
-	size := gp_fit(v, text, 22, r.w - 28, 12, s.fonts.math)
-	gp_text(v, text, r.x + 14, r.y + 62, size, GP_AMBER, s.fonts.math)
+	size := gp_math_fit(v, text, 22, r.w - 28, 12, s.fonts.math)
+	gp_math_text(v, text, r.x + 14, r.y + 62, size, GP_AMBER, s.fonts.math)
 	gp_text(v, label_str(&entry.note), r.x + 14, r.y + 94, 13, GP_MUTED, s.fonts.ui)
 }
 

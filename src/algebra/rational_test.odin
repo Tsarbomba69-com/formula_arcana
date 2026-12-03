@@ -266,11 +266,21 @@ given_a_group_with_a_fraction_when_distributed_then_each_term_is_scaled_exactly 
 }
 
 @(test)
-given_a_fractional_coefficient_when_moves_are_listed_then_none_are_offered :: proc(
+given_a_fractional_coefficient_when_moves_are_listed_then_multiply_by_its_reciprocal_solves_it :: proc(
 	t: ^testing.T,
 ) {
-	eq := parse_ok(t, "1/2x = 3")
-	testing.expect_value(t, valid_moves(eq).count, 0)
+	out, ok := apply_titled(t, "1/2x = 3", "Multiply by 2")
+	if !ok { return }
+	expect_equation(t, out, "x = 6")
+}
+
+@(test)
+given_a_fractional_multiplier_when_distributed_then_each_term_is_scaled_exactly :: proc(
+	t: ^testing.T,
+) {
+	out, ok := apply_titled(t, "3/2(x − 4) + 8 = 2x + 17", "Distributive property")
+	if !ok { return }
+	expect_equation(t, out, "3/2x − 6 + 8 = 2x + 17")
 }
 
 @(test)

@@ -2,11 +2,9 @@ package features
 
 import "core:testing"
 
-TARGET :: "x = 21"
-
 @(private = "file")
 open :: proc(t: ^testing.T, loc := #caller_location) -> Workspace {
-	w, err := workspace_init(START, TARGET)
+	w, err := workspace_init(START)
 	testing.expect_value(t, err, Workspace_Error.None, loc)
 	return w
 }
@@ -83,16 +81,27 @@ given_no_expression_token_is_selected_when_apply_is_requested_then_no_move_is_co
 given_an_unparsable_start_when_the_workspace_opens_then_invalid_start_is_reported :: proc(
 	t: ^testing.T,
 ) {
-	_, err := workspace_init("3(x", TARGET)
+	_, err := workspace_init("3(x")
 	testing.expect_value(t, err, Workspace_Error.Invalid_Start)
 }
 
 @(test)
-given_an_unparsable_target_when_the_workspace_opens_then_invalid_target_is_reported :: proc(
+given_a_start_without_a_single_solution_when_the_workspace_opens_then_unsolvable_is_reported :: proc(
 	t: ^testing.T,
 ) {
-	_, err := workspace_init(START, "x =")
-	testing.expect_value(t, err, Workspace_Error.Invalid_Target)
+	for start in ([?]string{"2x + 1 = 2x + 3", "x + 1 = x + 1", "3 = 4"}) {
+		_, err := workspace_init(start)
+		testing.expectf(t, err == .Unsolvable, "%q: got %v", start, err)
+	}
+}
+
+@(test)
+given_a_start_when_the_workspace_opens_then_the_target_is_inferred_by_the_engine :: proc(
+	t: ^testing.T,
+) {
+	w := open(t)
+	buf: [LABEL_CAP * 2]u8
+	testing.expect_value(t, format_equation(w.target, buf[:]), "x = 21")
 }
 
 // ============================================================================
@@ -378,7 +387,7 @@ expect_puzzle_ends_with :: proc(
 ) {
 	puzzle, found := puzzle_titled(t, title, loc)
 	if !found { return }
-	w, err := workspace_init(puzzle.start, puzzle.goal)
+	w, err := workspace_init(puzzle.start)
 	testing.expect_value(t, err, Workspace_Error.None, loc)
 	if err != .None { return }
 
@@ -409,6 +418,26 @@ given_the_flip_the_sign_puzzle_when_played_by_selecting_terms_then_it_ends_with_
 	t: ^testing.T,
 ) {
 	expect_puzzle_ends_with(t, "FLIP THE SIGN", "−x = 5", "Multiply by −1")
+}
+
+@(test)
+given_the_art_of_isolation_puzzle_when_played_by_selecting_terms_then_it_ends_with_multiply_by_minus_2 :: proc(
+	t: ^testing.T,
+) {
+	expect_puzzle_ends_with(t, "THE ART OF ISOLATION", "−1/2x = 15", "Multiply by −2")
+}
+
+@(test)
+given_every_catalog_puzzle_with_a_start_when_played_by_selecting_terms_then_its_inferred_goal_is_reached :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if puzzle.start == "" { continue }
+		w, err := workspace_init(puzzle.start)
+		testing.expectf(t, err == .None, "%q: %v", puzzle.title, err)
+		if err != .None { continue }
+		play_by_term_selection(t, &w)
+	}
 }
 
 // ============================================================================

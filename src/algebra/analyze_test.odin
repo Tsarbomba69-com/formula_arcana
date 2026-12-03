@@ -40,11 +40,11 @@ given_subtracting_a_variable_when_same_text_tokens_survive_then_rewritten_terms_
 }
 
 // ============================================================================
-// T7 (rational numbers): coefficients must be integers (D5)
+// T7 (rational numbers): coefficients and multipliers may be fractions
 // ============================================================================
 
 @(test)
-given_fractional_multipliers_when_classified_then_only_constants_are_understood :: proc(
+given_fractional_multipliers_when_classified_then_every_term_is_understood :: proc(
 	t: ^testing.T,
 ) {
 	Case :: struct {
@@ -52,8 +52,8 @@ given_fractional_multipliers_when_classified_then_only_constants_are_understood 
 		want: Term_Kind,
 	}
 	cases := [?]Case {
-		{"1/2x = 3", .Other}, // rational coefficient
-		{"1/2(x + 1) = 3", .Other}, // rational group multiplier
+		{"1/2x = 3", .Var}, // rational coefficient
+		{"1/2(x + 1) = 3", .Group}, // rational group multiplier
 		{"1/2 * 3 = x", .Const}, // constant product
 		{"7/2 = x", .Const},
 	}

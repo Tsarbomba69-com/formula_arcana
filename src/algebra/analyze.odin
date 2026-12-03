@@ -18,9 +18,8 @@ Term_Info :: struct {
 	neg:   bool, // final sign in the sum
 }
 
-// Coefficients and group multipliers must be whole numbers
-// constants may be any rational. Anything else, including a constant product
-// that overflows, is .Other and offers no moves.
+// Constants, coefficients and group multipliers may be any rational. Anything
+// else, including a constant product that overflows, is .Other and offers no moves.
 @(private = "package")
 alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info {
 	info := Term_Info {
@@ -50,11 +49,10 @@ alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info
 				info.kind = .Const
 				info.value, _ = multiply_rational(sign, product)
 			case Var:
-				if !is_integer(a.value) { break }
 				info.kind = .Var
 				info.value, _ = multiply_rational(sign, a.value)
 				info.name = rv.name
-			case Bin: if allow_group && rv.op != .Mul && is_integer(a.value) {
+			case Bin: if allow_group && rv.op != .Mul {
 						if name, simple := alg_inner_simple(eq, n.right); simple {
 							info.kind = .Group
 							info.value, _ = multiply_rational(sign, a.value)
@@ -64,7 +62,7 @@ alg_classify :: proc(eq: ^Equation, t: Sum_Term, allow_group: bool) -> Term_Info
 					}
 			}
 		} else if lv, ok2 := l.(Var); ok2 {
-			if rn, ok3 := r.(Num); ok3 && is_integer(rn.value) {
+			if rn, ok3 := r.(Num); ok3 {
 				info.kind = .Var
 				info.value, _ = multiply_rational(sign, rn.value)
 				info.name = lv.name

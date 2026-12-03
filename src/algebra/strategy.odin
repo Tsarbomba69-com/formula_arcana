@@ -79,16 +79,14 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	left_var, has_left_var := var_term[Side.Left].?
 	right_var, has_right_var := var_term[Side.Right].?
 
+	// Always cancel the right-hand variable: the completion rule wants x on the
+	// left, and no move swaps sides. A negative or fractional coefficient left
+	// behind is cleared by the final "ax = c" step.
 	if has_left_var && has_right_var {
-		cancel_side := Side.Right
 		cancel := right_var
-		if rational_less(left_var.value, right_var.value) {
-			cancel_side = .Left
-			cancel = left_var
-		}
 		kind :=
 			rational_is_positive(cancel.value) ? Move_Kind.Subtract_From_Both : Move_Kind.Add_To_Both
-		alg_offer(eq, &moves, Move{kind, cancel_side, cancel.node, {abs_rational(cancel.value), true}})
+		alg_offer(eq, &moves, Move{kind, .Right, cancel.node, {abs_rational(cancel.value), true}})
 	}
 
 	for side in Side {
@@ -102,15 +100,19 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	}
 
 	// ---- c: "ax = c" — clear the coefficient ----
-	// −x = c reads as "multiply by −1"; any other whole a ≠ 0, 1 divides, and the
-	// result may be a fraction.
+	// A whole a ≠ 0, ±1 divides (the result may be a fraction). −x = c and a
+	// fractional a multiply by the reciprocal instead: "−1/2x = 15" → "× −2".
 	if moves.count == 0 && sides[0].count == 1 && sides[1].count == 1 && has_left_var {
 		_, rc_ok := const_term[Side.Right].?
 		a := left_var.value
-		if rc_ok && a == whole_rational(-1) {
-			alg_offer(eq, &moves, Move{.Multiply_Both, .Left, left_var.node, {a, false}})
-		} else if rc_ok && !rational_is_zero(a) && a != whole_rational(1) {
-			alg_offer(eq, &moves, Move{.Divide_Both, .Left, left_var.node, {a, true}})
+		if rc_ok && !rational_is_zero(a) && a != whole_rational(1) {
+			if a == whole_rational(-1) || !is_integer(a) {
+				if k, k_ok := divide_rational(whole_rational(1), a); k_ok {
+					alg_offer(eq, &moves, Move{.Multiply_Both, .Left, left_var.node, {k, false}})
+				}
+			} else {
+				alg_offer(eq, &moves, Move{.Divide_Both, .Left, left_var.node, {a, true}})
+			}
 		}
 	}
 	return
