@@ -199,6 +199,7 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		w_str(&w, "Divide by ")
 		w_signed(&w, m.operand.coef)
 	case .Commute: w_str(&w, "Commute terms")
+	case .Swap_Sides: w_str(&w, "Swap sides")
 	case .Multiply_Both:
 		w_str(&w, "Multiply by ")
 		w_signed(&w, m.operand.coef)
@@ -234,6 +235,7 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 	case .Multiply_Both: w_str(&w, "a = b  →  a × c = b × c")
 	case .Apply_Function: w_str(&w, "a = b  →  f(a) = f(b)")
 	case .Commute: w_str(&w, "a + b = b + a")
+	case .Swap_Sides: w_str(&w, "a = b  →  b = a")
 	}
 	if m.kind != .Distribute { label_set(&view.rule, w_text(&w)) }
 
@@ -262,6 +264,7 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 		w_signed(&w, m.operand.coef)
 	case .Apply_Function: w_str(&w, "AFTER APPLYING FUNCTION")
 	case .Commute: w_str(&w, "AFTER COMMUTING TERMS")
+	case .Swap_Sides: w_str(&w, "AFTER SWAPPING SIDES")
 	}
 	label_set(&view.heading, w_text(&w))
 
@@ -295,13 +298,14 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 	case .Multiply_Both: w_str(&w, "Multiply both sides by the factor.")
 	case .Apply_Function: w_str(&w, "Apply the transformation to both sides.")
 	case .Commute: w_str(&w, "Swap the adjacent signed terms.")
+	case .Swap_Sides: w_str(&w, "Bring the unknown to the left.")
 	}
 	label_set(&view.hint, w_text(&w))
 
 	// ---- preview (raw, unsimplified) ----
 	w.n = 0
 	#partial switch m.kind {
-	case .Distribute, .Combine_Constants, .Combine_Like_Terms, .Commute:
+	case .Distribute, .Combine_Constants, .Combine_Like_Terms, .Commute, .Swap_Sides:
 		if result, ok := alg_perform(&eq, m); ok {
 				out: [LABEL_CAP * 2]u8
 				w_str(&w, format_equation(result, out[:]))
@@ -404,6 +408,7 @@ explain_move :: proc(eq: Equation, m: Move) -> (note: Label) {
 		w_str(&w, ".")
 	case .Apply_Function: w_str(&w, "Applied function to both sides.")
 	case .Commute: w_str(&w, "Swapped adjacent signed terms.")
+	case .Swap_Sides: w_str(&w, "Swapped the two sides.")
 	}
 	label_set(&note, w_text(&w))
 	return

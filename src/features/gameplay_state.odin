@@ -270,7 +270,7 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) -> core.Navigation {
 			if token.term != NO_EXPR {
 				workspace_toggle_term(&s.workspace, token.term)
 				gameplay_rebuild(s)
-			} else if token.kind == .Operator && label_str(&token.text) != "=" {
+			} else if token.kind == .Operator {
 				workspace_toggle_op(&s.workspace, i)
 				gameplay_rebuild(s)
 			}

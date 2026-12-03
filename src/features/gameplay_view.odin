@@ -420,8 +420,7 @@ gp_draw_tiles :: proc(v: ^Gp_View) {
 		text := label_str(&token.text)
 		cx, cy := r.x + r.w / 2, r.y + r.h / 2
 
-		selectable :=
-			token.term != NO_EXPR || (token.kind == .Operator && label_str(&token.text) != "=")
+		selectable := token.term != NO_EXPR || token.kind == .Operator
 		selected :=
 			(s.selection.kind == .Operator && s.selection.token_index == i) ||
 			(s.selection.kind == .Term && token.term == s.selection.term && selectable)

@@ -284,7 +284,22 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 			merged = true
 			break
 		}
-		if !merged { spec_push(other_specs, extra) }
+		if !merged {
+			// "0 = 15 + 1/2x" − 1/2x → "−1/2x = 15", not "0 − 1/2x": a lone zero
+			// beside a term is left with no move to clear it.
+			only_zero :=
+				other_specs.count == 1 &&
+				other_specs.items[0].kind == .Const &&
+				rational_is_zero(other_specs.items[0].value)
+			if only_zero { other_specs.count = 0 }
+			spec_push(other_specs, extra)
+		}
+
+	case .Swap_Sides:
+		if eq.rhs == NO_EXPR { return eq^, false }
+		out = eq^
+		out.lhs, out.rhs = eq.rhs, eq.lhs
+		return out, true
 
 	case .Commute:
 		root := m.side == .Left ? eq.lhs : eq.rhs

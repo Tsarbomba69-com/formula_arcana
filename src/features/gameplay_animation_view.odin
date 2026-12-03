@@ -306,7 +306,6 @@ gp_draw_distribution_animation :: proc(
 	a: Gameplay_Animation,
 	payload: Gameplay_Distribution_Animation,
 ) {
-	s := v.s
 	pass_time := f32(payload.target_count) * GP_DISTRIBUTION_PASS_DURATION
 
 	if a.elapsed < pass_time {
@@ -340,16 +339,32 @@ gp_draw_distribution_animation :: proc(
 		card_y := start_y + (end_y - start_y) * eased - math.sin(travel * 3.14159) * 18
 		if travel >= 1 { gp_outline(v, target_rect, 2.5, GP_TEAL) }
 
-		card := shared.Rect{card_x - 22, card_y - 20, 44, 40}
-		gp_box(v, card, GP_TILE_CONST, GP_TEAL, 1.5)
-		multiplier_token := payload.source_tokens.items[payload.multiplier_index]
-		card_text := label_str(&multiplier_token.text)
-		gp_math_text(v, card_text, card_x, card_y, 20, GP_AMBER, s.fonts.math, .Center)
+		// The card is a copy of the multiplier tile, so its first frame sits
+		// exactly on the tile it lifts off.
+		card := shared.Rect {
+			card_x - source_rect.w / 2,
+			card_y - source_rect.h / 2,
+			source_rect.w,
+			source_rect.h,
+		}
+		gp_fill(v, card, {5, 16, 24, 255})
+		gp_draw_formula_token(
+			v,
+			payload.source_tokens.items[payload.multiplier_index],
+			card,
+			gp_formula_font_size(box, payload.source_tokens.count),
+			255,
+			true,
+		)
+		gp_outline(v, card, 1.5, GP_TEAL)
 		return
 	}
 
+	// Settle: the source fades out while the expanded result fades in, so the
+	// last frame is the formula the move left behind.
 	settle_progress := clamp((a.elapsed - pass_time) / GP_DISTRIBUTION_SETTLE_DURATION, 0, 1)
 	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 1 - settle_progress)
+	gp_draw_distribution_source(v, box, payload.result_tokens, -1, settle_progress)
 	gp_draw_animation_banner(v, box, "DISTRIBUTED")
 }
 
@@ -383,12 +398,15 @@ gp_draw_magnet_animation :: proc(
 	progress := clamp(a.elapsed / a.duration, 0, 1)
 	src_font := gp_formula_font_size(box, payload.source_tokens.count)
 	res_font := gp_formula_font_size(box, payload.result_tokens.count)
+	// The tail cross-fades the source (and its chips) into the result, so the
+	// last frame is the formula the move left behind.
+	fade := clamp((progress - GP_MAGNET_FADE_START) / (1 - GP_MAGNET_FADE_START), 0, 1)
+	chip_alpha := u8(math.round(255 * (1 - fade)))
 
-	// Draw base source formula cleanly.
-	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 1)
+	gp_draw_distribution_source(v, box, payload.source_tokens, -1, 1 - fade)
 
 	// Subtle destination outlines where tokens are landing.
-	ghost_alpha := u8(math.round(35 + progress * 85))
+	ghost_alpha := u8(math.round((35 + progress * 85) * (1 - fade)))
 	for i in 0 ..< payload.result_tokens.count {
 		if gp_token_is_magnetic_destination(payload, i) {
 			r := gp_formula_tile_rect(box, payload.result_tokens.count, i)
@@ -419,8 +437,8 @@ gp_draw_magnet_animation :: proc(
 
 		// Fade out the old token in place as the moving tile takes over.
 		old_token := payload.source_tokens.items[source_index]
-		gp_fill(v, from, {5, 16, 24, 255})
-		gp_draw_transient_token(v, old_token, from, src_font, 1 - eased, true)
+		gp_fill(v, from, {5, 16, 24, chip_alpha})
+		gp_draw_transient_token(v, old_token, from, src_font, (1 - eased) * (1 - fade), true)
 
 		// Interpolate tile dimensions and font size smoothly into the destination slot.
 		cur_w := from.w + (to.w - from.w) * eased
@@ -432,11 +450,15 @@ gp_draw_magnet_animation :: proc(
 		cur_font := src_font + (res_font - src_font) * eased
 
 		chip := shared.Rect{cx - cur_w / 2, cy - cur_h / 2, cur_w, cur_h}
-		gp_fill(v, chip, {5, 16, 24, 255})
-		gp_draw_formula_token(v, old_token, chip, cur_font, 255, true)
-		gp_outline(v, chip, 1.5, GP_TEAL)
+		if chip_alpha == 0 { continue }
+		gp_fill(v, chip, {5, 16, 24, chip_alpha})
+		gp_draw_formula_token(v, old_token, chip, cur_font, chip_alpha, true)
+		outline := GP_TEAL
+		outline[3] = u8(f32(outline[3]) * (1 - fade))
+		gp_outline(v, chip, 1.5, outline)
 	}
 
+	gp_draw_distribution_source(v, box, payload.result_tokens, -1, fade)
 	gp_draw_animation_banner(v, box, "PULLING TOKENS INTO PLACE")
 }
 

@@ -110,6 +110,7 @@ Move_Kind :: enum {
 	Divide_Both,
 	Multiply_Both, // player-chosen: every term of both sides
 	Multiply_Constants, // evaluates one "a × b" term to a single number
+	Swap_Sides, // a = b → b = a (symmetric property): brings a right-only unknown to the left
 	Apply_Function, // player-chosen: the function wraps each complete side
 	Associate,
 	Commute,

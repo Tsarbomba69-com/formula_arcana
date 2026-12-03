@@ -231,6 +231,8 @@ prop_valid_moves_subset_and_equivalence :: proc(t: ^testing.T) {
 				before_diff, bok := eval_balance(&eq, x)
 				after_diff, aok := eval_balance(&next_eq, x)
 				if bok && aok {
+					// Swap sides negates lhs − rhs; the solution set is unchanged.
+					if m.kind == .Swap_Sides { after_diff = -after_diff }
 					testing.expect_value(t, after_diff, before_diff)
 				}
 			}
@@ -385,6 +387,7 @@ prop_every_side_token_has_algebraic_moves :: proc(t: ^testing.T) {
 					b, bok := eval_balance(&eq, x)
 					a, aok := eval_balance(&next_eq, x)
 					if bok && aok {
+						if m.kind == .Swap_Sides { a = -a } 	// b − a == −(a − b)
 						testing.expect_value(t, a, b)
 					}
 				}

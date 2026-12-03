@@ -91,9 +91,15 @@ alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
 	left_var, has_left_var := var_term[Side.Left].?
 	right_var, has_right_var := var_term[Side.Right].?
 
+	// The unknown only on the right ("2 = 1/2x + 17", reached by cancelling the
+	// left-hand x): swapping sides brings it back to the left, where it is solved.
+	if !has_left_var && has_right_var && eq.rhs != NO_EXPR {
+		alg_offer(eq, &moves, Move{.Swap_Sides, .Left, NO_EXPR, {}})
+	}
+
 	// Always cancel the right-hand variable: the completion rule wants x on the
-	// left, and no move swaps sides. A negative or fractional coefficient left
-	// behind is cleared by the final "ax = c" step.
+	// left. A negative or fractional coefficient left behind is cleared by the
+	// final "ax = c" step.
 	if has_left_var && has_right_var {
 		cancel := right_var
 		kind :=
@@ -136,6 +142,7 @@ alg_move_touches :: proc(eq: ^Equation, m: Move, term: Expr_Id) -> bool {
 	#partial switch m.kind {
 	case .Distribute, .Add_To_Both, .Subtract_From_Both, .Multiply_Constants:
 		return m.target == term
+	case .Swap_Sides: return term != NO_EXPR // acts on the whole equation
 	case .Associate, .Commute: return m.target == term
 	case .Divide_Both, .Multiply_Both: return m.target == term // the coefficient term being cleared
 	case .Apply_Function: return false // player request, never offered as a step
@@ -391,6 +398,7 @@ alg_token_touches_move :: proc(eq: ^Equation, tokens: ^Token_List, tok_idx: int,
 	if tok.side != m.side { return false }
 
 	op_text := label_str(&tok.text)
+	if m.kind == .Swap_Sides { return op_text == "=" || tok.term != NO_EXPR }
 	if op_text == "=" { return false }
 	if m.kind == .Commute {
 		return tok.kind == .Operator && alg_token_commute_target(eq, tokens, tok_idx) == m.target
@@ -464,6 +472,7 @@ alg_operator_token_touches :: proc(
 	if tok.kind != .Operator || tok.side != m.side { return false }
 
 	op_text := label_str(&tok.text)
+	if m.kind == .Swap_Sides { return op_text == "=" }
 	if op_text == "=" { return false }
 
 	// Find the additive term immediately before and after this operator token on the same side.
@@ -550,7 +559,14 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 	eq := eq
 	tokens := tokenize(eq)
 	if tok_idx < 0 || tok_idx >= tokens.count { return }
-	if label_str(&tokens.items[tok_idx].text) == "=" { return }
+	if label_str(&tokens.items[tok_idx].text) == "=" {
+		// "=" anchors only the move that acts on both sides as a whole.
+		all := alg_all_moves(&eq)
+		for m in all.items[:all.count] {
+			if m.kind == .Swap_Sides { alg_push_move(&out, m) }
+		}
+		return
+	}
 
 	all := alg_all_moves(&eq)
 	for m in all.items[:all.count] {

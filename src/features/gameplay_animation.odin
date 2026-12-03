@@ -8,6 +8,7 @@ Gameplay_No_Animation :: struct {}
 
 Gameplay_Distribution_Animation :: struct {
 	source_tokens:    Token_List,
+	result_tokens:    Token_List, // cross-faded in while the source settles out
 	multiplier_index: int,
 	target_indices:   [MAX_TERMS]int,
 	target_count:     int,
@@ -162,6 +163,7 @@ gameplay_animation_time :: proc(a: Gameplay_Animation) -> f32 {
 GP_DISTRIBUTION_PASS_DURATION :: f32(0.52)
 GP_DISTRIBUTION_SETTLE_DURATION :: f32(0.24)
 GP_MAGNET_DURATION :: f32(0.72)
+GP_MAGNET_FADE_START :: f32(0.8) // share of the magnet timeline before it cross-fades to the result
 GP_SWAP_DURATION :: f32(0.9)
 GP_BALANCE_DURATION :: f32(1.6)
 GP_SCALE_DURATION :: f32(1.5)
@@ -211,6 +213,12 @@ gameplay_move_animation :: proc(
 				after,
 				move,
 			)
+	case .Swap_Sides:
+		animation.payload, animation.duration, ok = gameplay_prepare_sides_animation(
+				before,
+				after,
+				move,
+			)
 	case .Commute:
 		animation.payload, animation.duration, ok = gameplay_prepare_swap_animation(
 				before,
@@ -224,7 +232,7 @@ gameplay_move_animation :: proc(
 
 // Distribute: the multiplier visits each term inside the brackets in turn.
 gameplay_prepare_distribution_animation :: proc(
-	source, _: Equation,
+	source, result: Equation,
 	move: Move,
 ) -> (
 	animation: Gameplay_Distribution_Animation,
@@ -233,6 +241,7 @@ gameplay_prepare_distribution_animation :: proc(
 ) {
 	animation.multiplier_index = -1
 	animation.source_tokens = tokenize(source)
+	animation.result_tokens = tokenize(result)
 	tokens := &animation.source_tokens
 	open_index := -1
 	for i in 0 ..< tokens.count {
@@ -572,6 +581,33 @@ gameplay_prepare_swap_animation :: proc(
 		ok = gp_match_signed_terms(&animation, src, res) || gp_match_plain(&animation, src, res)
 	}
 	if !ok { return }
+	return animation, GP_SWAP_DURATION, true
+}
+
+// Swap sides: `A = B` → `B = A`, the Plain swap shape with "=" as its operator.
+// Split on the "=" tile itself: a token shared by both sides (a leading "−")
+// would fool the diff-based Plain matcher.
+gameplay_prepare_sides_animation :: proc(
+	source, result: Equation,
+	_: Move,
+) -> (
+	animation: Gameplay_Swap_Animation,
+	duration: f32,
+	ok: bool,
+) {
+	animation.source_tokens = tokenize(source)
+	animation.result_tokens = tokenize(result)
+	src, res := &animation.source_tokens, &animation.result_tokens
+	equals := gp_token_index_of(src, "=")
+	if equals <= 0 || equals >= src.count - 1 || res.count != src.count { return }
+	a_len, b_len := equals, src.count - equals - 1
+	if !gp_token_is_op(res.items[b_len], "=") ||
+	   !gp_ranges_match(src, equals + 1, res, 0, b_len) ||
+	   !gp_ranges_match(src, 0, res, b_len + 1, a_len) { return }
+	animation.shape = .Plain
+	animation.swap_start = 0
+	animation.swap_a_len = a_len
+	animation.swap_b_len = b_len
 	return animation, GP_SWAP_DURATION, true
 }
 

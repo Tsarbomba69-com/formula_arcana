@@ -74,7 +74,8 @@ move_category :: proc(kind: Move_Kind) -> Category {
 	     .Subtract_From_Both,
 	     .Divide_Both,
 	     .Multiply_Both,
-	     .Apply_Function:
+	     .Apply_Function,
+	     .Swap_Sides:
 		return .Algebra
 	}
 	return .Algebra

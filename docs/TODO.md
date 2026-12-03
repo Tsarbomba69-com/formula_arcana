@@ -12,5 +12,5 @@
 * [x] Add gameplay missing fonts [MEDIUM]
 * [x] Implement scroll to UI system. [MEDIUM]
 * [x] Render formula state [HIGH]
-* [ ] Write testing bot [MEDIUM]
+* [x] Write testing bot [MEDIUM]
 * [ ] Construct UI by asset file (json, plaintext, etc). [LOW]

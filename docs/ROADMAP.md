@@ -39,7 +39,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 
 - [ ] **Player-chosen transformations:** implement `apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` ([rewrite.odin](../src/algebra/rewrite.odin)), then re-enable their commented-out tests.
 - [ ] **UI for free-form moves:** "multiply both sides by …", "square both sides". Show the `Equivalence` result as a warning when a move is not equivalence-preserving.
-- [ ] **`Multiply_Both`, `Apply_Function` (Square), `Associate`:** these move kinds exist but nothing offers or animates them.
+- [ ] **`Apply_Function` (Square), `Associate`:** these move kinds exist but nothing offers or animates them.
 - [x] **Rational numbers:** `Divide_Both` is only offered when the division is exact. Real puzzles need fractions such as `x = 7/2`. Done: exact `Rational` constants, Divide always offered on `ax = c`.
 - [ ] **Rational expressions** (after *Rational numbers*): variables and whole terms in fractions, `x/2`, `(x + 1)/2`, `3/(x + 1) = 2`. Needs a division node, excluded values (`x ≠ −1`), "multiply both sides by the denominator" moves that can introduce extraneous solutions (`Equivalence.May_Introduce_Extra_Solutions`), and a guard against cross-multiplying into `x²`. Gets its own definition.
 - [ ] **Solver search:** a shortest-path search over moves (breadth-first search or A*). This unlocks par scores, hints, puzzle validation, and the generator below.
@@ -63,7 +63,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 - [ ] Keyboard-only play: tile focus with arrow keys, apply with Confirm. The input events already exist.
 - [ ] Hint system (needs solver search).
 - [ ] Release builds without hot reload, tested on every target OS.
-- [ ] **Testing bot** (from TODO.md): an automated player that solves every puzzle through gameplay input, run in CI.
+- [x] **Testing bot** (from TODO.md): an automated player that solves every puzzle through gameplay input, run in CI. Done: [src/bot](../src/bot/bot.odin), run by `./build.sh test`; `./build.sh bot` watches it play in a window. It follows the recommended path and, at every state on it, applies every move reachable from any tile (two moves deep), checking general rules (`Check`): solvable, no dead ends, Apply/undo, equivalence, print/parse round trip, tile capacity, every move animates, no jump at an animation's first or last frame, balance chips merge only into a changing term, tabs filter by category. Coverage is limited to shapes the catalog contains (e.g. no group holds three terms yet). Its first run found a dead end (x only on the right, e.g. `12 = 3x`), fixed by a new ALGEBRA move, **Swap sides** (`a = b → b = a`, offered on the `=` tile), plus a jump at the end of the Distribute and Combine/Multiply constants animations, which now cross-fade into the result.
 
 ## Game design ideas
 

@@ -29,6 +29,7 @@ usage() {
     echo "  module           Build the reloadable debug game module"
     echo "  run [mode]       Compile and execute binary (mode: debug [default], release)"
     echo "  test             Run test suite across all packages"
+    echo "  bot [options]    Watch the testing bot play in a window (--help for options)"
     echo "  clean            Remove built binaries and build artifacts"
     exit 1
 }
@@ -117,6 +118,18 @@ cmd_test() {
 
     echo "[odin] Running hot-reload ABI tests..."
     odin test "${SRC_DIR}/hot_reload" ${VET_FLAGS}
+
+    echo "[odin] Running the testing bot (plays every puzzle through gameplay input)..."
+    odin test "${SRC_DIR}/bot" ${VET_FLAGS}
+
+    echo "[odin] Checking the headed bot compiles..."
+    odin check "${SRC_DIR}/bot/headed" ${VET_FLAGS}
+}
+
+cmd_bot() {
+    echo "[odin] Building the headed testing bot..."
+    odin build "${SRC_DIR}/bot/headed" -out:"${DEBUG_DIR}/bot" -debug -o:none ${VET_FLAGS}
+    "${DEBUG_DIR}/bot" "$@"
 }
 
 cmd_clean() {
@@ -132,6 +145,7 @@ case "${1:-}" in
     module) cmd_module ;;
     run)    cmd_run "${2:-debug}" ;;
     test)   cmd_test ;;
+    bot)    shift; cmd_bot "$@" ;;
     clean)  cmd_clean ;;
     *)      usage ;;
 esac

@@ -288,7 +288,7 @@ Run from the repository root:
 ./build.sh clean
 ```
 
-`./build.sh test` runs tests under `src/core`, `src/features`, and `src/algebra`. The build script's test target does not currently list the host, platform, or reload transaction as test targets. Reload behavior therefore also needs runtime/manual validation.
+`./build.sh test` runs tests under `src/core`, `src/features`, `src/algebra`, `src/hot_reload`, and `src/bot`. The bot (`src/bot`) plays every catalog puzzle through gameplay input against a capture renderer and checks general rules on every move (see `Check` in [bot.odin](../src/bot/bot.odin)); a failure prints the rule, the puzzle and the moves that led there. `./build.sh bot` runs the same bot headed, in a window ([src/bot/headed](../src/bot/headed/main.odin)): it plays in real time with a visible cursor and flashes (and pauses on) each violation, for judging animations by eye; `./build.sh test` only checks that it compiles. The build script's test target does not currently list the host, platform, or reload transaction as test targets. Reload behavior therefore also needs runtime/manual validation.
 
 ## Maintaining this document
 

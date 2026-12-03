@@ -120,7 +120,8 @@ exact_points :: proc() -> [6]Rational {
 	return {rat(-3), rat(-1), rat(0), rat(2), rat(7), rat(1, 2)}
 }
 
-// Every offered move keeps the residual; Divide by a scales it by 1/a, Multiply by k by k.
+// Every offered move keeps the residual; Divide by a scales it by 1/a, Multiply by k by k,
+// and Swap sides negates it.
 // With `require_eval`, an evaluation overflow fails the check instead of skipping it.
 @(private = "file")
 expect_residual_kept :: proc(
@@ -143,6 +144,7 @@ expect_residual_kept :: proc(
 		#partial switch m.kind {
 		case .Divide_Both: got, _ = multiply_rational(a, factor) // b == a·factor
 		case .Multiply_Both: want, _ = multiply_rational(b, factor) // a == b·factor
+		case .Swap_Sides: want, _ = multiply_rational(b, rat(-1)) // b − a == −(a − b)
 		}
 		testing.expectf(
 			t,
