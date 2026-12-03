@@ -440,12 +440,19 @@ gameplay_prepare_balance_animation :: proc(
 		if sign == "+" || sign == "−" { animation.cancelled[first - 1] = true }
 	}
 
-	// The chip merges into the first like term on the other side, as the rewrite does.
-	for i in other_lo ..< other_hi {
+	// The chip merges into the first like term on the other side, as the rewrite
+	// does. A term spans from its first tile to its last: the operators inside a
+	// group ("3(x − 4)") or a product ("2 × 3") belong to no term, so a tile-by-tile
+	// scan would mistake the x or 4 inside the brackets for a plain term. Groups
+	// and products are never merged into; with no like term the chip lands where
+	// the new term appears at the end of that side.
+	for i := other_lo; i < other_hi; i += 1 {
 		term := src.items[i].term
 		if term == NO_EXPR { continue }
 		lo, hi := i, i
-		for hi + 1 < other_hi && src.items[hi + 1].term == term { hi += 1 }
+		for k in i + 1 ..< other_hi {
+			if src.items[k].term == term { hi = k }
+		}
 		has_var, plain := false, true
 		for k in lo ..= hi {
 			#partial switch src.items[k].kind {
@@ -457,6 +464,7 @@ gameplay_prepare_balance_animation :: proc(
 			animation.merge_lo, animation.merge_hi = lo, hi
 			break
 		}
+		i = hi // skip the rest of this term
 	}
 
 	animation.alignment, _ = gp_align_tokens(src, res, &animation.cancelled)
@@ -531,6 +539,11 @@ gp_ranges_match :: proc(a: ^Token_List, a_at: int, b: ^Token_List, b_at, n: int)
 gp_token_is_op :: proc(t: Token, text: string) -> bool {
 	x := t
 	return t.kind == .Operator && label_str(&x.text) == text
+}
+
+gp_token_is_paren :: proc(t: Token, text: string) -> bool {
+	x := t
+	return t.kind == .Paren && label_str(&x.text) == text
 }
 
 // A constant/variable token glued to its neighbour (the "2" in "2x") belongs to the same term.
@@ -632,62 +645,68 @@ gp_match_minus_leads_a :: proc(
 	return false
 }
 
-// `s₁ A s₂ B` → `s₂ B s₁ A` as two signed blocks, whichever order they are in.
+// One past the last token of the term starting at `start`. A term runs until a
+// `+`/`−` outside its own brackets, the `)` closing the group it sits in, `=`,
+// or the end of its side. Token term ids cannot tell terms apart here: every
+// tile inside a group carries the group's id.
+gp_term_end :: proc(tokens: ^Token_List, start: int) -> int {
+	if start >= tokens.count { return tokens.count }
+	side := tokens.items[start].side
+	depth := 0
+	for i in start ..< tokens.count {
+		token := tokens.items[i]
+		if token.side != side || gp_token_is_op(token, "=") { return i }
+		if gp_token_is_paren(token, "(") { depth += 1 }
+		if gp_token_is_paren(token, ")") {
+			if depth == 0 { return i }
+			depth -= 1
+		}
+		if i > start && depth == 0 && (gp_token_is_op(token, "+") || gp_token_is_op(token, "−")) {
+			return i
+		}
+	}
+	return tokens.count
+}
+
+// `s₁ A s₂ B` → `s₂ B s₁ A` as two signed blocks, whichever order they are in;
+// also inside a group: "3(x + 2 − 5)" → "3(x − 5 + 2)".
 gp_match_signed_terms :: proc(animation: ^Gameplay_Swap_Animation, src, res: ^Token_List) -> bool {
 	is_sign :: proc(t: Token) -> bool { return gp_token_is_op(t, "+") || gp_token_is_op(t, "−") }
+	is_term_start :: proc(t: Token) -> bool {
+		return t.kind == .Constant || t.kind == .Variable || gp_token_is_paren(t, "(")
+	}
 	for start in 0 ..< src.count {
 		if !is_sign(src.items[start]) || start + 1 >= src.count { continue }
-		first_term := src.items[start + 1].term
-		if first_term == NO_EXPR { continue }
+		if !is_term_start(src.items[start + 1]) { continue }
+		separator := gp_term_end(src, start + 1)
+		if separator >= src.count || !is_sign(src.items[separator]) { continue }
+		second_start := separator + 1
+		if second_start >= src.count || !is_term_start(src.items[second_start]) { continue }
+		second_end := gp_term_end(src, second_start)
 
-		for separator in start + 2 ..< src.count {
-			separator_token := src.items[separator]
-			if !is_sign(separator_token) ||
-			   src.items[separator - 1].term != first_term ||
-			   separator + 1 >= src.count { continue }
-			second_term := src.items[separator + 1].term
-			if second_term == NO_EXPR || second_term == first_term { continue }
-
-			// The second block ends at the side's end, at "=", or at the next sign
-			// that follows the second term.
-			second_start := separator + 1
-			second_end := src.count
-			for i in second_start + 1 ..< src.count {
-				token := src.items[i]
-				if token.side != separator_token.side || gp_token_is_op(token, "=") {
-					second_end = i
-					break
-				}
-				if is_sign(token) &&
-				   src.items[i - 1].term == second_term &&
-				   (i + 1 >= src.count || src.items[i + 1].term != second_term) {
-					second_end = i
-					break
-				}
-			}
-			first_len := separator - start
-			second_len := second_end - second_start
-			result_first_sign := start + second_len + 1
-			result_first_start := result_first_sign + 1
-			if result_first_start + first_len - 1 != second_end ||
-			   !gp_token_same(res.items[start], separator_token) ||
-			   !gp_token_same(res.items[result_first_sign], src.items[start]) ||
-			   !gp_ranges_match(src, 0, res, 0, start) ||
-			   !gp_ranges_match(src, second_start, res, start + 1, second_len) ||
-			   !gp_ranges_match(src, start + 1, res, result_first_start, first_len - 1) ||
-			   !gp_ranges_match(src, second_end, res, second_end, src.count - second_end) {
-				continue
-			}
-			animation^ = {
-				source_tokens = src^,
-				result_tokens = res^,
-				shape         = .Signed_Terms,
-				swap_start    = start,
-				swap_a_len    = first_len,
-				swap_b_len    = second_len + 1,
-			}
-			return true
+		first_len := separator - start // sign + term A
+		second_len := second_end - second_start // term B (its sign is the separator)
+		result_first_sign := start + second_len + 1
+		result_first_start := result_first_sign + 1
+		if result_first_start + first_len - 1 != second_end ||
+		   second_end > res.count ||
+		   !gp_token_same(res.items[start], src.items[separator]) ||
+		   !gp_token_same(res.items[result_first_sign], src.items[start]) ||
+		   !gp_ranges_match(src, 0, res, 0, start) ||
+		   !gp_ranges_match(src, second_start, res, start + 1, second_len) ||
+		   !gp_ranges_match(src, start + 1, res, result_first_start, first_len - 1) ||
+		   !gp_ranges_match(src, second_end, res, second_end, src.count - second_end) {
+			continue
 		}
+		animation^ = {
+			source_tokens = src^,
+			result_tokens = res^,
+			shape         = .Signed_Terms,
+			swap_start    = start,
+			swap_a_len    = first_len,
+			swap_b_len    = second_len + 1,
+		}
+		return true
 	}
 	return false
 }
@@ -703,8 +722,28 @@ gp_match_plain :: proc(animation: ^Gameplay_Swap_Animation, src, res: ^Token_Lis
 		}
 	}
 	if lo < 0 { return false } 	// A and B look identical: nothing to show
-	for lo > 0 && gp_token_is_atom(src.items[lo - 1]) { lo -= 1 }
-	for hi + 1 < src.count && gp_token_is_atom(src.items[hi + 1]) { hi += 1 }
+	// Widen to whole terms ("2x" when only the 2 differs), but never out through
+	// the brackets of a group the swap happens inside: "3(x + 4)" → "3(4 + x)".
+	depth := 0
+	for lo > 0 && gp_token_is_atom(src.items[lo - 1]) {
+		if gp_token_is_paren(src.items[lo - 1], "(") {
+			if depth == 0 { break }
+			depth -= 1
+		} else if gp_token_is_paren(src.items[lo - 1], ")") {
+			depth += 1
+		}
+		lo -= 1
+	}
+	depth = 0
+	for hi + 1 < src.count && gp_token_is_atom(src.items[hi + 1]) {
+		if gp_token_is_paren(src.items[hi + 1], ")") {
+			if depth == 0 { break }
+			depth -= 1
+		} else if gp_token_is_paren(src.items[hi + 1], "(") {
+			depth += 1
+		}
+		hi += 1
+	}
 
 	n := hi - lo + 1
 	for a_len in 1 ..< n - 1 {

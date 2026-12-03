@@ -980,6 +980,82 @@ given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_can
 	testing.expect_value(t, anim.alignment.source_to_result[11], -1) // 17 fades as 29 appears
 }
 
+// Applies the offered balance move that moves `operand` (by text) off `side`.
+@(private = "file")
+gp_balance_case :: proc(
+	t: ^testing.T,
+	start: string,
+	token: int,
+	loc := #caller_location,
+) -> (
+	anim: Gameplay_Balance_Animation,
+	ok: bool,
+) {
+	source, err := parse_equation(start)
+	testing.expect(t, err == .None, "equation should parse", loc = loc)
+	moves := valid_moves_by_token(source, token)
+	for m in moves.items[:moves.count] {
+		if m.kind != .Add_To_Both && m.kind != .Subtract_From_Both { continue }
+		result, applied := apply_move(source, m)
+		testing.expect(t, applied, "the balance move should apply", loc = loc)
+		prepared: bool
+		anim, _, prepared = gameplay_prepare_balance_animation(source, result, m)
+		testing.expect(t, prepared, "the balance animation should be prepared", loc = loc)
+		return anim, prepared
+	}
+	testing.expectf(t, false, "%q: no balance move on token %d", start, token, loc = loc)
+	return
+}
+
+// The chip may only merge into a plain like term. A group's inner x / constant
+// is not one: the rewrite appends a new term instead, so the chip must land there.
+@(test)
+given_a_group_on_the_other_side_when_a_term_is_moved_across_then_the_chip_lands_on_the_new_term :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		start:         string,
+		token:         int, // tile of the term being moved
+		new_lo, new_hi: int, // result tiles of the appended term (sign + term)
+	}
+	cases := [?]Case {
+		// 5 + 2x = 3(x − 4)  → Subtract 2x →  5 = 3(x − 4) − 2x
+		{"5 + 2x = 3(x − 4)", 2, 8, 10},
+		// 2x + 5 = 3(4 + x)  → Subtract 5 →  2x = 3(4 + x) − 5
+		{"2x + 5 = 3(4 + x)", 3, 9, 10},
+	}
+	for c in cases {
+		anim, ok := gp_balance_case(t, c.start, c.token)
+		if !ok { continue }
+		testing.expectf(t, anim.merge_lo == -1, "%q: must not merge into the group", c.start)
+		res := &anim.result_tokens
+		equals := gp_token_index_of(res, "=")
+		for j in equals + 1 ..< res.count {
+			appended := j >= c.new_lo && j <= c.new_hi
+			testing.expectf(
+				t,
+				anim.alignment.result_matched[j] != appended,
+				"%q: result tile %d (%s) appended=%v",
+				c.start,
+				j,
+				label_str(&res.items[j].text),
+				appended,
+			)
+		}
+	}
+}
+
+@(test)
+given_a_plain_like_term_after_a_group_when_a_term_is_moved_across_then_the_chip_merges_into_it :: proc(
+	t: ^testing.T,
+) {
+	// 2x + 5 = 3(x − 4) + 9 → Subtract 5: the 9 (tile 12) absorbs the chip, not the 4.
+	anim, ok := gp_balance_case(t, "2x + 5 = 3(x − 4) + 9", 3)
+	if !ok { return }
+	testing.expect_value(t, anim.merge_lo, 12)
+	testing.expect_value(t, anim.merge_hi, 12)
+}
+
 // ============================================================================
 // Feature: scale (divide / multiply both sides) animation
 //   Rule: on "ax = c", a "÷a" / "×−1" chip attaches beneath each side. On the
@@ -1252,6 +1328,16 @@ given_each_commute_shape_when_the_swap_is_prepared_then_blocks_and_shape_match :
 		{"x = 8 − 2x", "x = −2x + 8", .Minus_Follows_B, 2, 1, 2},
 		{"x = −2x + 8", "x = 8 − 2x", .Minus_Leads_A, 2, 3, 1},
 		{"x = 3 + 2 − 5", "x = 3 − 5 + 2", .Signed_Terms, 3, 2, 2},
+		// Inside a group: the swap stays within the brackets.
+		{"3(x + 4) = 9", "3(4 + x) = 9", .Plain, 2, 1, 1},
+		{"x = 3(x + 4)", "x = 3(4 + x)", .Plain, 4, 1, 1},
+		{"3(x − 4) = 9", "3(−4 + x) = 9", .Minus_Follows_B, 2, 1, 1},
+		{"3(−4 + x) = 9", "3(x − 4) = 9", .Minus_Leads_A, 2, 2, 1},
+		{"3(x + 2 − 5) = 1", "3(x − 5 + 2) = 1", .Signed_Terms, 3, 2, 2},
+		{"x = 2(1 + x − 5)", "x = 2(1 − 5 + x)", .Signed_Terms, 5, 2, 2},
+		// A whole group as one of the swapped terms.
+		{"3(x + 4) + 1 = 9", "1 + 3(x + 4) = 9", .Plain, 0, 6, 1},
+		{"x + 3(x + 1) − 2 = 0", "x − 2 + 3(x + 1) = 0", .Signed_Terms, 1, 7, 2},
 	}
 	for c in cases {
 		source, source_err := parse_equation(c.source)
