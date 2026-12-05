@@ -1,4 +1,4 @@
-package main
+package game_module
 
 import "../core"
 import "../features"
@@ -345,8 +345,10 @@ game_shutdown :: proc "c" (raw_state: rawptr) {
 	free((^Game_State)(raw_state))
 }
 
-@(export, link_name = "game_module_api_v1")
-game_module_api_v1 :: proc "c" () -> ^hot_reload.Game_Module_API {
+// The module's API table. A debug build reaches it through the exported symbol
+// below, from the hot-reloaded library; a release build links this package
+// into the host and calls it directly. Both then go through the same table.
+api :: proc() -> ^hot_reload.Game_Module_API {
 	g_api = hot_reload.Game_Module_API {
 		abi_version = hot_reload.ABI_VERSION,
 		struct_size = u32(size_of(hot_reload.Game_Module_API)),
@@ -357,4 +359,10 @@ game_module_api_v1 :: proc "c" () -> ^hot_reload.Game_Module_API {
 		shutdown    = game_shutdown,
 	}
 	return &g_api
+}
+
+@(export, link_name = "game_module_api_v1")
+game_module_api_v1 :: proc "c" () -> ^hot_reload.Game_Module_API {
+	context = runtime.default_context()
+	return api()
 }

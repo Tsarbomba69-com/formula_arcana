@@ -77,7 +77,13 @@ given_the_cursor_catalog_when_checked_then_every_styled_entry_has_art_a_hotspot_
 			testing.expect(t, art.path == nil, "System means the OS cursor: no art")
 			continue
 		}
-		testing.expectf(t, os.exists(string(art.path)), "%v: %s exists", style, art.path)
+		// CURSORS paths are relative to the repository root (the game's working
+		// folder). Resolve them from this file, not from wherever the tests run.
+		on_disk, _ := os.join_path(
+			{#directory, "..", "..", string(art.path)},
+			context.temp_allocator,
+		)
+		testing.expectf(t, os.exists(on_disk), "%v: %s exists", style, on_disk)
 		testing.expectf(
 			t,
 			art.hotspot.x >= 0 && art.hotspot.x <= 1,

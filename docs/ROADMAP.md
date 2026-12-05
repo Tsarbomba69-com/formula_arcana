@@ -62,7 +62,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 - [ ] Onboarding for the first puzzle: highlight a term, explain "select, then apply".
 - [ ] Keyboard-only play: tile focus with arrow keys, apply with Confirm. The input events already exist.
 - [ ] Hint system (needs solver search).
-- [ ] Release builds without hot reload, tested on every target OS.
+- [ ] Release builds without hot reload, tested on every target OS. Built: `./build.sh build release` links the module in (`HOT_RELOAD=false`), and CI builds, tests and uploads it on Linux, Windows and macOS, smoke-running it on Linux. Left: play the Windows and macOS builds by hand, since CI can't open a window there.
 - [x] **Testing bot** (from TODO.md): an automated player that solves every puzzle through gameplay input, run in CI. Done: [src/bot](../src/bot/bot.odin), run by `./build.sh test`; `./build.sh bot` watches it play in a window. It follows the recommended path and, at every state on it, applies every move reachable from any tile (two moves deep), checking general rules (`Check`): solvable, no dead ends, Apply/undo, equivalence, print/parse round trip, tile capacity, every move animates, no jump at an animation's first or last frame, balance chips merge only into a changing term, tabs filter by category. Coverage is limited to shapes the catalog contains (e.g. no group holds three terms yet). Its first run found a dead end (x only on the right, e.g. `12 = 3x`), fixed by a new ALGEBRA move, **Swap sides** (`a = b → b = a`, offered on the `=` tile), plus a jump at the end of the Distribute and Combine/Multiply constants animations, which now cross-fade into the result.
 
 ## Game design ideas

@@ -1,6 +1,6 @@
 # Code Hot-Reload Technical Design
 
-**Status:** Implemented for debug builds; state migration and portability work remain  
+**Status:** Implemented for debug builds (release builds link the module in instead); state migration and portability work remain  
 **Scope:** Runtime reload of game logic  
 **Applies to:** Formula Arcana
 
@@ -10,7 +10,9 @@ The application keeps a stable host process responsible for the window, platform
 services, frame loop, renderer, and reload orchestration. In debug builds, game and
 screen logic run from a dynamically loadable module. When a replacement is ready,
 the host snapshots the supported game state, loads and validates the replacement,
-initializes it from the snapshot, and activates it at a frame boundary.
+initializes it from the snapshot, and activates it at a frame boundary. Release
+builds (`-define:HOT_RELOAD=false`) link the module into the host and call its
+`api()` directly: no library, no watcher, but the same API table.
 
 The current snapshot preserves the active screen category only. Screen-local focus
 and pending settings are recreated from defaults; this is not a general state

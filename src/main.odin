@@ -4,9 +4,20 @@ import "base:runtime"
 import "core"
 import "core:dynlib"
 import "core:log"
+// Imports can't sit inside `when`, so both builds import what only the release
+// build calls. The debug executable exports no dynamic symbols, so its unused
+// copy of game_module can't shadow the hot-reloaded library's.
+@(require) import "core:os"
+@(require) import "game_module"
 import "hot_reload"
 import "platform"
 import "shared"
+
+// Debug builds load the game module as a library and rebuild and reload it when
+// a source file changes. Release builds (-define:HOT_RELOAD=false) link the
+// module in instead: no library, no watcher, no build tools needed at run time.
+// Either way the host talks to the module through the same API table.
+HOT_RELOAD :: #config(HOT_RELOAD, true)
 
 WINDOW_W :: 1280
 WINDOW_H :: 720
@@ -175,12 +186,12 @@ init_host :: proc(app: ^Game) {
 		draw_melt          = host_draw_melt,
 		set_cursor_visible = host_set_cursor_visible,
 	}
-	app.reloader = hot_reload.make_dev_reloader()
+	when HOT_RELOAD { app.reloader = hot_reload.make_dev_reloader() }
 }
 
 shutdown_host :: proc(app: ^Game) {
 	hot_reload.unload_game_module(&app.module)
-	hot_reload.destroy_dev_reloader(&app.reloader)
+	when HOT_RELOAD { hot_reload.destroy_dev_reloader(&app.reloader) }
 	platform.destroy_texture_manager(&app.host_state.tex_mgr)
 	platform.destroy_font_manager(&app.host_state.font_mgr)
 	platform.destroy_layer_effects()
@@ -248,19 +259,22 @@ main :: proc() {
 	g_console_logger = log.create_console_logger()
 	defer log.destroy_console_logger(g_console_logger)
 	context = host_context()
+	when !HOT_RELOAD {
+		// Assets ship beside the executable, so load them from there whatever
+		// folder the game was started from.
+		if dir, err := os.get_executable_directory(context.temp_allocator); err == nil {
+			if cd_err := os.set_working_directory(dir); cd_err != nil {
+				log.warnf("Could not change to the game's folder %s: %v", dir, cd_err)
+			}
+		}
+	}
 	platform.open_window(WINDOW_W, WINDOW_H, "Formula Arcana")
 	defer platform.close_window()
 
 	app: Game
 	init_host(&app)
 	defer shutdown_host(&app)
-	if !hot_reload.load_candidate(
-		&app.host_api,
-		&app.module,
-		MODULE_CANDIDATE,
-		WINDOW_W,
-		WINDOW_H,
-	) {
+	if !start_module(&app) {
 		log.error("Could not load initial game module")
 		return
 	}
@@ -280,14 +294,39 @@ main :: proc() {
 		app.module.api.draw(app.module.state)
 		app.host_state.renderer.end_frame()
 
-		if hot_reload.dev_reload_tick(&app.reloader) {
-			_ = hot_reload.load_candidate(
-				&app.host_api,
-				&app.module,
-				MODULE_CANDIDATE,
-				width,
-				height,
-			)
+		when HOT_RELOAD {
+			if hot_reload.dev_reload_tick(&app.reloader) {
+				_ = hot_reload.load_candidate(
+					&app.host_api,
+					&app.module,
+					MODULE_CANDIDATE,
+					width,
+					height,
+				)
+			}
 		}
+	}
+}
+
+// Brings up the first game module: the built library in a debug build, the
+// linked-in package in a release build.
+start_module :: proc(app: ^Game) -> bool {
+	when HOT_RELOAD {
+		return hot_reload.load_candidate(
+			&app.host_api,
+			&app.module,
+			MODULE_CANDIDATE,
+			WINDOW_W,
+			WINDOW_H,
+		)
+	} else {
+		api := game_module.api()
+		state := api.initialize(&app.host_api, WINDOW_W, WINDOW_H, {})
+		if state == nil { return false }
+		app.module = {
+			api   = api,
+			state = state,
+		}
+		return true
 	}
 }

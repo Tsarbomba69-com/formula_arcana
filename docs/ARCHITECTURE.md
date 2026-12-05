@@ -70,7 +70,7 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 ### Reloadable module: `src/game_module/`
 
-`module.odin` exports `game_module_api_v1` with initialize, update, draw, snapshot, and shutdown callbacks. The module owns `Game_State`, including feature context and active screen state. It adapts the shared renderer and asset-loading calls to host callbacks.
+`module.odin` (package `game_module`) builds the API table of initialize, update, draw, snapshot, and shutdown callbacks in `api()`, and exports it as `game_module_api_v1` for the hot-reloading debug host. A release build imports the package and calls `api()` directly (see [Release builds](#release-builds)). `module_test.odin` drives the module through that table with a fake host. The module owns `Game_State`, including feature context and active screen state. It adapts the shared renderer and asset-loading calls to host callbacks.
 
 ### Features: `src/features/`
 
@@ -128,7 +128,7 @@ The game draws its own pointer (`src/features/cursor.odin`): a sprite from `asse
 
 ### Assets and build
 
-`assets/` contains the menu background image, the UI, display, monospace, and math fonts, and the cursor sprites (`assets/cursors/`). `build.sh` provides `format`, `build`, `module`, `run`, `test`, and `clean` commands; build artifacts go under `bin/`. The test command runs the `core`, `features`, and `algebra` package suites with the vet flags used by the build.
+`assets/` contains the menu background image, the UI, display, monospace, and math fonts, and the cursor sprites (`assets/cursors/`). `build.sh` provides `format`, `build`, `module`, `run`, `test`, `bot`, and `clean` commands; build artifacts go under `bin/`. `build debug` builds the host and the hot-reload module; `build release` builds the host with the module linked in (no hot reload). The test command runs the package suites with the vet flags used by the build, and checks that the host compiles in both modes.
 
 ## Dependency direction
 
@@ -238,6 +238,10 @@ The host queries the required size, allocates a host-owned buffer, asks the modu
 ## Development reload and failure behavior
 
 In the development workflow, the watcher polls source inputs, coalesces changes with a debounce, and runs `bash build.sh module`. A successful build writes a candidate shared library. The loader snapshots the active module, copies the candidate to a unique active filename, loads and validates the API version/table/callbacks, and initializes the candidate from the snapshot. Only after initialization succeeds does it switch active modules, shut down the old module, and unload it. The host executable and platform layer are not hot-reloaded.
+
+### Release builds
+
+`./build.sh build release` defines `HOT_RELOAD=false`. The host ([main.odin](../src/main.odin)) then links `game_module` in and starts it with `game_module.api()`: there is no shared library, file watcher, or build step at run time, and the release folder is just the executable and `assets/`. It changes its working directory to the executable's folder first, so the game finds its assets wherever it is started from. Both builds go through the same API table, so the release game runs the code the debug game and the tests exercise. Imports can't be made conditional in Odin, so the debug host links an unused copy of `game_module` too. That is harmless because the executable exports no dynamic symbols, so the copy can't shadow the reloaded library's. CI builds and tests on Linux, Windows, and macOS, smoke-runs the release game on Linux under a virtual display, and uploads each release folder as a build artifact.
 
 Reload operations and module callbacks currently run synchronously through the host's main loop. Do not unload a module while one of its callbacks is running. If module code ever starts worker threads, those threads must be stopped and joined before shutdown/unload; the current ABI provides no thread-lifecycle mechanism.
 

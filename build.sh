@@ -66,9 +66,10 @@ cmd_build() {
             cmd_module
             ;;
         release)
+            # The game module is linked in (no hot reload): the release folder
+            # is the executable plus assets/, and nothing else.
             echo "[odin] Building RELEASE target..."
-            odin build "${SRC_DIR}" -out:"${RELEASE_DIR}/${GAME_NAME}" -o:speed ${VET_FLAGS}
-            cmd_module
+            odin build "${SRC_DIR}" -out:"${RELEASE_DIR}/${GAME_NAME}" -o:speed -define:HOT_RELOAD=false ${VET_FLAGS}
             ;;
         *)
             echo "Error: Unknown build mode '${mode}'. Use 'debug' or 'release'." >&2
@@ -124,6 +125,13 @@ cmd_test() {
 
     echo "[odin] Checking the headed bot compiles..."
     odin check "${SRC_DIR}/bot/headed" ${VET_FLAGS}
+
+    echo "[odin] Running game module tests (the API a release build links in)..."
+    odin test "${SRC_DIR}/game_module" ${VET_FLAGS}
+
+    echo "[odin] Checking the host compiles in both modes..."
+    odin check "${SRC_DIR}" ${VET_FLAGS}
+    odin check "${SRC_DIR}" -define:HOT_RELOAD=false ${VET_FLAGS}
 }
 
 cmd_bot() {

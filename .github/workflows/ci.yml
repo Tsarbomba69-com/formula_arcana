@@ -12,17 +12,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Linux checks
-    runs-on: ubuntu-24.04
+  checks:
+    name: ${{ matrix.name }} checks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-2022
+          - name: macOS
+            os: macos-14
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # build.sh runs under Git Bash on Windows
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Install system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libxxf86vm-dev
+          sudo apt-get install --yes clang xvfb libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libxxf86vm-dev
 
       - name: Install Odin
         uses: laytan/setup-odin@v2
@@ -32,5 +46,48 @@ jobs:
       - name: Run tests
         run: ./build.sh test
 
-      - name: Build release binary and reload module
-        run: ./build.sh build release
+      # Release links the game module in: the folder must hold only the
+      # executable and assets/, with no module library beside it.
+      - name: Build release
+        run: |
+          ./build.sh build release
+          ls -la bin/release
+          unexpected=$(ls bin/release | grep -v -x -e assets -e game -e game.exe -e game.pdb || true)
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected files in the release folder: $unexpected" >&2
+            exit 1
+          fi
+          if ls bin/debug/game_module_* >/dev/null 2>&1; then
+            echo "A release build must not build the hot-reload module" >&2
+            exit 1
+          fi
+
+      # Start the release game from another folder, under a virtual display, and
+      # check that it comes up and finds its assets. Linux only: the Windows
+      # runner has no OpenGL 3.3 driver, and macOS runners can't be relied on to
+      # open a window.
+      - name: Smoke-run release
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          set +e
+          timeout 10 xvfb-run -a "$GITHUB_WORKSPACE/bin/release/game" > game.log 2>&1
+          status=$?
+          set -e
+          cat game.log
+          if [ "$status" -ne 124 ]; then
+            echo "The release game exited early (status $status)" >&2
+            exit 1
+          fi
+          if grep -E "Could not load initial game module|Failed to load|Failed to open" game.log; then
+            echo "The release game could not load what it needs" >&2
+            exit 1
+          fi
+          grep -q "assets/cursors/quill.png\] File loaded successfully" game.log
+
+      - name: Upload release build
+        uses: actions/upload-artifact@v4
+        with:
+          name: formula-arcana-${{ runner.os }}
+          path: bin/release
+          if-no-files-found: error
