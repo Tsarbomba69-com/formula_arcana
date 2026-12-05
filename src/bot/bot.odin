@@ -769,6 +769,7 @@ play_catalog_watched :: proc(
 	g_watcher = watcher
 	defer g_watcher = nil
 	watcher.status.report = &report
+	defer watcher.status.report = nil // `report` is returned by copy: don't leave the watcher pointing at this frame
 	last := only_first ? first : len(features.PUZZLES) - 1
 	for i in first ..= last {
 		if watcher.status.stop == .Quit { break }
