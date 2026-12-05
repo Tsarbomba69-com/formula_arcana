@@ -80,7 +80,12 @@ gen_random_side :: proc(r: ^Test_Rng, eq: ^Equation, var_name: u8, depth: int) -
 			// group k(a*x + b)
 			k := eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -4, 4))})
 			vx := eq_push_node(eq, Var{name = var_name})
-			ax := eq_add_bin(eq, .Mul, eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -4, 4))}), vx)
+			ax := eq_add_bin(
+				eq,
+				.Mul,
+				eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -4, 4))}),
+				vx,
+			)
 			c := eq_push_node(eq, Num{value = whole_rational(rng_range_i64(r, -6, 6))})
 			inner := eq_add_bin(eq, rng_bool(r) ? .Add : .Sub, ax, c)
 			term_id = eq_add_bin(eq, .Mul, k, inner)
@@ -684,7 +689,8 @@ prop_balance_moves_never_leap_to_solution :: proc(t: ^testing.T) {
 // Builds "a·x = c" (a = 1 → plain x).
 build_coef_eq :: proc(a, c: i64, var_name: u8 = 'x') -> (eq: Equation) {
 	v := eq_push_node(&eq, Var{name = var_name})
-	eq.lhs = a == 1 ? v : eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(a)}), v)
+	eq.lhs =
+		a == 1 ? v : eq_add_bin(&eq, .Mul, eq_push_node(&eq, Num{value = whole_rational(a)}), v)
 	eq.rhs = eq_push_node(&eq, Num{value = whole_rational(c)})
 	return
 }

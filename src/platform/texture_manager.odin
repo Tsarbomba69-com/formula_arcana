@@ -54,6 +54,10 @@ load_texture_from_file :: proc(
 	if ray_tex.id == 0 {
 		return shared.INVALID_TEXTURE_ID, false
 	}
+	// Textures are drawn scaled to the window (cursors shrink 128 px art to
+	// ~40 px): mipmaps + trilinear filtering keep that smooth instead of jagged.
+	rl.GenTextureMipmaps(&ray_tex)
+	rl.SetTextureFilter(ray_tex, .TRILINEAR)
 
 	id := shared.Texture_Id(manager.next_id)
 	manager.next_id += 1

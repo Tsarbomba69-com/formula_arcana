@@ -78,9 +78,7 @@ given_first_puzzle_is_focused_when_up_is_pressed_then_focus_wraps_to_the_last_ro
 }
 
 @(test)
-given_the_catalog_when_cards_are_laid_out_then_each_row_holds_one_category :: proc(
-	t: ^testing.T,
-) {
+given_the_catalog_when_cards_are_laid_out_then_each_row_holds_one_category :: proc(t: ^testing.T) {
 	state := puzzle_test_state(t)
 	grid := &state.grid
 	seen := 0
@@ -219,6 +217,12 @@ given_the_grouped_catalog_when_laid_out_at_1440x900_then_every_card_and_back_fit
 	testing.expectf(t, back.y >= 0 && back.y + back.h <= design.y, "Back button at %v", back)
 	for index in 0 ..< len(PUZZLES) {
 		rect := state.tree.nodes[state.puzzle_nodes[index]].rect
-		testing.expectf(t, rect.y >= 0 && rect.y + rect.h <= design.y, "card %d at %v", index, rect)
+		testing.expectf(
+			t,
+			rect.y >= 0 && rect.y + rect.h <= design.y,
+			"card %d at %v",
+			index,
+			rect,
+		)
 	}
 }

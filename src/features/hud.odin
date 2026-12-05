@@ -88,7 +88,8 @@ format_valid_moves :: proc(
 	buf: []u8,
 	expression := false,
 ) -> string {
-	suffix := term_selected ? " · selected term" : (expression ? " · whole expression" : " · whole equation")
+	suffix :=
+		term_selected ? " · selected term" : (expression ? " · whole expression" : " · whole equation")
 	if count == 1 {
 		return fmt.bprintf(buf, "1 valid move%s", suffix)
 	}

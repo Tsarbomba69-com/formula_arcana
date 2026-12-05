@@ -52,13 +52,12 @@ alg_side_specs :: proc(eq: ^Equation, side: Side) -> (out: Spec_List) {
 	info := alg_analyze(eq, side)
 	for t in info.items[:info.count] {
 		switch t.kind {
-		case .Const:
-			if t.product {
-				// "a × b" stays written out until Multiply_Constants evaluates it.
-				spec_push(&out, Spec{kind = .Node, src = t.node, neg = t.neg})
-			} else {
-				spec_push(&out, Spec{kind = .Const, value = t.value})
-			}
+		case .Const: if t.product {
+					// "a × b" stays written out until Multiply_Constants evaluates it.
+					spec_push(&out, Spec{kind = .Node, src = t.node, neg = t.neg})
+				} else {
+					spec_push(&out, Spec{kind = .Const, value = t.value})
+				}
 		case .Var: spec_push(&out, Spec{kind = .Var, value = t.value, name = t.name})
 		case .Group, .Other: spec_push(&out, Spec{kind = .Node, src = t.node, neg = t.neg})
 		}
@@ -275,7 +274,10 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 		merged := false
 		for i in 0 ..< other_specs.count {
 			if other_specs.items[i].kind != extra.kind { continue }
-			other_specs.items[i].value = add_rational(other_specs.items[i].value, extra.value) or_return
+			other_specs.items[i].value = add_rational(
+				other_specs.items[i].value,
+				extra.value,
+			) or_return
 			if rational_is_zero(other_specs.items[i].value) {
 				for j in i ..< other_specs.count - 1 { other_specs.items[j] = other_specs.items[j + 1] }
 				other_specs.count -= 1

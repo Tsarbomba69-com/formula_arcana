@@ -697,7 +697,9 @@ gp_term_end :: proc(tokens: ^Token_List, start: int) -> int {
 			if depth == 0 { return i }
 			depth -= 1
 		}
-		if i > start && depth == 0 && (gp_token_is_op(token, "+") || gp_token_is_op(token, "−")) {
+		if i > start &&
+		   depth == 0 &&
+		   (gp_token_is_op(token, "+") || gp_token_is_op(token, "−")) {
 			return i
 		}
 	}

@@ -107,7 +107,13 @@ format_rational_writes_canonical_text :: proc(t: ^testing.T) {
 		r:    Rational,
 		want: string,
 	}
-	cases := [?]Case{{{7, 2}, "7/2"}, {{-7, 2}, "−7/2"}, {{4, 1}, "4"}, {{0, 1}, "0"}, {{-3, 1}, "−3"}}
+	cases := [?]Case {
+		{{7, 2}, "7/2"},
+		{{-7, 2}, "−7/2"},
+		{{4, 1}, "4"},
+		{{0, 1}, "0"},
+		{{-3, 1}, "−3"},
+	}
 	for c in cases {
 		buf: [32]u8
 		testing.expect_value(t, format_rational(c.r, buf[:]), c.want)
@@ -150,9 +156,7 @@ given_a_whole_fraction_when_parsed_then_it_prints_as_an_integer :: proc(t: ^test
 }
 
 @(test)
-given_a_negative_fraction_when_tokenized_then_sign_and_value_are_two_tiles :: proc(
-	t: ^testing.T,
-) {
+given_a_negative_fraction_when_tokenized_then_sign_and_value_are_two_tiles :: proc(t: ^testing.T) {
 	tokens := tokenize(parse_ok(t, "x = −7/2"))
 	want_text := [?]string{"x", "=", "−", "7/2"}
 	want_kind := [?]Token_Kind{.Variable, .Operator, .Operator, .Constant}
@@ -170,9 +174,7 @@ given_a_zero_denominator_when_parsed_then_division_by_zero_is_reported :: proc(t
 }
 
 @(test)
-given_division_by_a_variable_expression_when_parsed_then_it_is_unsupported :: proc(
-	t: ^testing.T,
-) {
+given_division_by_a_variable_expression_when_parsed_then_it_is_unsupported :: proc(t: ^testing.T) {
 	_, err := parse_equation("x/2 = 3")
 	testing.expect_value(t, err, Parse_Error.Unsupported_Division)
 }

@@ -13,7 +13,12 @@ MODULE_STATE_VERSION :: 1
 Game_State :: struct {
 	ctx:    features.Context,
 	screen: features.Screen_State,
+	cursor: features.Cursor_State,
 }
+
+// Snapshot layout (u32 words): state version, screen category, then (since
+// the cursor was added; older snapshots stop at 8 bytes) the cursor style.
+SNAPSHOT_SIZE :: 12
 
 @(private = "file")
 g_host: ^hot_reload.Host_API
@@ -126,6 +131,10 @@ module_draw_texture :: proc(id: shared.Texture_Id, rect: shared.Rect, tint: shar
 	)
 }
 
+module_show_system_cursor :: proc(visible: bool) {
+	g_host.set_cursor_visible(g_host.user_data, visible ? 1 : 0)
+}
+
 module_begin_clip :: proc(rect: shared.Rect) {
 	g_host.begin_clip(g_host.user_data, rect.x, rect.y, rect.w, rect.h)
 }
@@ -199,6 +208,10 @@ game_initialize :: proc "c" (
 		load_texture = host_load_texture,
 		load_font    = host_load_font,
 	}
+	// Optional v3 callback: an older host keeps its own cursor.
+	if hot_reload.host_api_has_cursor(host) {
+		state.ctx.show_system_cursor = module_show_system_cursor
+	}
 	navigation: core.Navigation = core.Go_Main_Menu{}
 	if snapshot.data != nil && snapshot.len >= 8 {
 		words := ([^]u32)(snapshot.data)
@@ -213,8 +226,12 @@ game_initialize :: proc "c" (
 					}
 			case 4: navigation = core.Go_Gameplay{}
 			}
+			if snapshot.len >= SNAPSHOT_SIZE && words[2] < len(core.Cursor_Style) {
+				state.ctx.config.cursor = core.Cursor_Style(words[2])
+			}
 		}
 	}
+	state.cursor = features.init_cursor(&state.ctx, state.ctx.config.cursor)
 	state.screen = features.enter(navigation, &state.ctx)
 	return rawptr(state)
 }
@@ -232,20 +249,26 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 			state.ctx.viewport = shared.viewport_of(event.width, event.height)
 			features.resize_screen(&state.screen, &state.ctx)
 		case hot_reload.EVENT_MOUSE_INPUT:
-			core_events := []core.Event {
-				shared.Mouse_Input {
-					position = {event.x, event.y},
-					pressed = event.flags & hot_reload.EVENT_FLAG_PRESSED != 0,
-					released = event.flags & hot_reload.EVENT_FLAG_RELEASED != 0,
-					down = event.flags & hot_reload.EVENT_FLAG_DOWN != 0,
-					wheel = event.wheel,
-				},
+			mouse := shared.Mouse_Input {
+				position   = {event.x, event.y},
+				pressed    = event.flags & hot_reload.EVENT_FLAG_PRESSED != 0,
+				released   = event.flags & hot_reload.EVENT_FLAG_RELEASED != 0,
+				down       = event.flags & hot_reload.EVENT_FLAG_DOWN != 0,
+				wheel      = event.wheel,
+				off_screen = event.flags & hot_reload.EVENT_FLAG_OFF_SCREEN != 0,
 			}
+			features.track_cursor(&state.cursor, mouse)
+			core_events := []core.Event{mouse}
 			if navigation := features.update_screen(&state.screen, core_events);
 			   navigation != nil {
 				state.screen = features.enter(navigation, &state.ctx)
 			}
 		case hot_reload.EVENT_KEY_INPUT:
+			if event.key == hot_reload.KEY_NEXT_CURSOR {
+				features.cycle_cursor(&state.cursor, &state.ctx)
+				state.ctx.config.cursor = state.cursor.style
+				continue
+			}
 			key: shared.Nav_Key
 			switch event.key {
 			case hot_reload.KEY_UP: key = .Up
@@ -254,6 +277,9 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 			case hot_reload.KEY_RIGHT: key = .Right
 			case hot_reload.KEY_CONFIRM: key = .Confirm
 			case hot_reload.KEY_BACK: key = .Back
+			case hot_reload.KEY_UNDO: key = .Undo
+			case hot_reload.KEY_PAUSE: key = .Pause
+			case: continue // a key this module doesn't know
 			}
 			core_events := []core.Event{shared.Key_Input{key}}
 			if navigation := features.update_screen(&state.screen, core_events);
@@ -261,6 +287,7 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 				state.screen = features.enter(navigation, &state.ctx)
 			}
 		case hot_reload.EVENT_TICK_INPUT:
+			features.tick_cursor(&state.cursor, event.dt)
 			core_events := []core.Event{shared.Tick_Input{event.dt}}
 			if navigation := features.update_screen(&state.screen, core_events);
 			   navigation != nil {
@@ -277,6 +304,7 @@ game_draw :: proc "c" (raw_state: rawptr) {
 	if raw_state == nil { return }
 	state := (^Game_State)(raw_state)
 	features.draw_screen(&state.screen, state.ctx)
+	features.draw_cursor(&state.cursor, &state.ctx)
 }
 
 @(private)
@@ -286,9 +314,9 @@ game_snapshot :: proc "c" (
 	bytes_written: ^u64,
 ) -> u32 {
 	if raw_state == nil || bytes_written == nil { return 0 }
-	bytes_written^ = 8
+	bytes_written^ = SNAPSHOT_SIZE
 	if destination.data == nil && destination.len == 0 { return 1 }
-	if destination.data == nil || destination.len < 8 { return 0 }
+	if destination.data == nil || destination.len < SNAPSHOT_SIZE { return 0 }
 	state := (^Game_State)(raw_state)
 	words := ([^]u32)(destination.data)
 	words[0] = MODULE_STATE_VERSION
@@ -300,6 +328,7 @@ game_snapshot :: proc "c" (
 	case features.Gameplay_State: words[1] = 4
 	case: words[1] = 0
 	}
+	words[2] = u32(state.cursor.style)
 	return 1
 }
 

@@ -67,3 +67,36 @@ given_a_host_too_small_or_from_another_abi_when_checked_then_it_is_rejected :: p
 	testing.expect(t, !host_api_is_compatible(&host), "another ABI version")
 	testing.expect(t, !host_api_is_compatible(nil), "no host")
 }
+
+// ============================================================================
+// Feature: the cursor callback is optional inside ABI v3
+//   Rule: a module draws its own cursor only when the host can hide the OS
+//         cursor: the field lies inside struct_size and is set.
+// ============================================================================
+
+@(private = "file")
+test_set_cursor_visible :: proc "c" (_: rawptr, _: u32) {  }
+
+@(test)
+given_a_host_with_the_cursor_callback_when_checked_then_the_cursor_is_available :: proc(
+	t: ^testing.T,
+) {
+	host := full_host()
+	host.set_cursor_visible = test_set_cursor_visible
+	testing.expect(t, host_api_has_cursor(&host), "cursor callback available")
+}
+
+@(test)
+given_a_host_built_before_the_cursor_callback_when_checked_then_the_cursor_is_unavailable :: proc(
+	t: ^testing.T,
+) {
+	host := full_host()
+	host.set_cursor_visible = test_set_cursor_visible
+	host.struct_size = u32(offset_of(Host_API, set_cursor_visible))
+	testing.expect(t, host_api_is_compatible(&host), "still a compatible v3 host")
+	testing.expect(t, host_api_has_layers(&host), "its layers still count")
+	testing.expect(t, !host_api_has_cursor(&host), "the field lies beyond its struct_size")
+
+	host = full_host()
+	testing.expect(t, !host_api_has_cursor(&host), "a nil callback is unavailable")
+}

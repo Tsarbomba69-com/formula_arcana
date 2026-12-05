@@ -52,9 +52,7 @@ given_a_sum_with_a_product_when_moves_are_listed_then_only_the_product_is_evalua
 }
 
 @(test)
-given_two_products_when_one_is_evaluated_then_the_other_stays_written_out :: proc(
-	t: ^testing.T,
-) {
+given_two_products_when_one_is_evaluated_then_the_other_stays_written_out :: proc(t: ^testing.T) {
 	eq := expression_ok(t, "3 × 4 − 2 × 5")
 	moves := valid_moves(eq)
 	testing.expect_value(t, moves.count, 2)
@@ -95,7 +93,8 @@ given_the_times_operator_when_selected_then_it_offers_the_multiplication :: proc
 	testing.expect(t, times >= 0, "a × tile")
 	moves := valid_moves(eq, times)
 	testing.expect_value(t, moves.count, 1)
-	if moves.count == 1 { testing.expect_value(t, moves.items[0].kind, Move_Kind.Multiply_Constants) }
+	if moves.count ==
+	   1 { testing.expect_value(t, moves.items[0].kind, Move_Kind.Multiply_Constants) }
 }
 
 @(test)
@@ -155,6 +154,10 @@ given_an_equation_target_when_an_expression_is_checked_then_it_is_not_solved :: 
 	t: ^testing.T,
 ) {
 	target, _ := infer_target(expression_ok(t, "2 + 3"))
-	testing.expect(t, !is_solved(parse_ok(t, "x = 5"), target), "an equation never solves an expression")
+	testing.expect(
+		t,
+		!is_solved(parse_ok(t, "x = 5"), target),
+		"an equation never solves an expression",
+	)
 	testing.expect(t, is_solved(expression_ok(t, "5"), target), "5 solves 2 + 3")
 }

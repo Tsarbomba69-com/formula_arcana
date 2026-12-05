@@ -219,7 +219,13 @@ viewer_draw_overlay :: proc(v: ^Viewer, status: ^bot.Watch_Status) {
 		report.states,
 		len(report.violations),
 	)
-	rl.DrawText(top, 8, 6, 14, len(report.violations) > 0 ? {255, 120, 110, 255} : {200, 230, 220, 255})
+	rl.DrawText(
+		top,
+		8,
+		6,
+		14,
+		len(report.violations) > 0 ? {255, 120, 110, 255} : {200, 230, 220, 255},
+	)
 
 	// Bottom strip: the line being played, and the keys.
 	rl.DrawRectangle(0, h - 44, w, 44, {0, 0, 0, 200})
@@ -238,7 +244,13 @@ viewer_draw_overlay :: proc(v: ^Viewer, status: ^bot.Watch_Status) {
 	if v.flash > 0 && len(report.violations) > 0 {
 		last := report.violations[len(report.violations) - 1]
 		rl.DrawRectangle(0, 24, w, 46, {120, 20, 20, 225})
-		rl.DrawText(fmt.ctprintf("[%v] %s", last.check, last.detail), 8, 30, 14, {255, 235, 230, 255})
+		rl.DrawText(
+			fmt.ctprintf("[%v] %s", last.check, last.detail),
+			8,
+			30,
+			14,
+			{255, 235, 230, 255},
+		)
 		after := last.path == "" ? "(start)" : last.path
 		rl.DrawText(fmt.ctprintf("after: %s", after), 8, 50, 12, {255, 210, 200, 255})
 	}
@@ -251,7 +263,8 @@ viewer_summary :: proc(v: ^Viewer, report: ^bot.Report, quit: bool) {
 		context.temp_allocator = virtual.arena_allocator(&v.frame_arena)
 		rl.BeginDrawing()
 		rl.ClearBackground({16, 18, 24, 255})
-		color := len(report.violations) > 0 ? rl.Color{255, 120, 110, 255} : rl.Color{120, 230, 170, 255}
+		color :=
+			len(report.violations) > 0 ? rl.Color{255, 120, 110, 255} : rl.Color{120, 230, 170, 255}
 		rl.DrawText(
 			fmt.ctprintf(
 				"Done: %d moves, %d states checked, %d violations",
@@ -267,7 +280,13 @@ viewer_summary :: proc(v: ^Viewer, report: ^bot.Report, quit: bool) {
 		y: i32 = 90
 		for violation in report.violations {
 			if y > rl.GetScreenHeight() - 60 {
-				rl.DrawText("… (all of them are printed in the terminal)", 40, y, 14, {180, 180, 180, 255})
+				rl.DrawText(
+					"… (all of them are printed in the terminal)",
+					40,
+					y,
+					14,
+					{180, 180, 180, 255},
+				)
 				break
 			}
 			rl.DrawText(
@@ -339,7 +358,13 @@ main :: proc() {
 		frame = viewer_frame,
 	}
 	watcher.status.pointer = {WINDOW_W / 2, WINDOW_H / 2}
-	report := bot.play_catalog_watched(&watcher, check_ctx, options.depth, options.first, options.only)
+	report := bot.play_catalog_watched(
+		&watcher,
+		check_ctx,
+		options.depth,
+		options.first,
+		options.only,
+	)
 
 	for violation in report.violations {
 		fmt.eprintln(bot.format_violation(violation))

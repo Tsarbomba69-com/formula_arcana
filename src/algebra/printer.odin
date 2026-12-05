@@ -203,12 +203,11 @@ describe_move :: proc(eq: Equation, m: Move) -> (view: Move_View) {
 	case .Multiply_Both:
 		w_str(&w, "Multiply by ")
 		w_signed(&w, m.operand.coef)
-	case .Apply_Function:
-		if m.operand.coef == whole_rational(2) {
-			w_str(&w, "Square both sides")
-		} else {
-			w_str(&w, "Apply function to both sides")
-		}
+	case .Apply_Function: if m.operand.coef == whole_rational(2) {
+				w_str(&w, "Square both sides")
+			} else {
+				w_str(&w, "Apply function to both sides")
+			}
 	}
 	label_set(&view.action, w_text(&w))
 	w.n = 0

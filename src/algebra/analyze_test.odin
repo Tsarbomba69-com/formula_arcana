@@ -44,9 +44,7 @@ given_subtracting_a_variable_when_same_text_tokens_survive_then_rewritten_terms_
 // ============================================================================
 
 @(test)
-given_fractional_multipliers_when_classified_then_every_term_is_understood :: proc(
-	t: ^testing.T,
-) {
+given_fractional_multipliers_when_classified_then_every_term_is_understood :: proc(t: ^testing.T) {
 	Case :: struct {
 		src:  string,
 		want: Term_Kind,

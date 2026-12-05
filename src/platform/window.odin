@@ -11,6 +11,11 @@ open_window :: proc(w, h: i32, title: cstring) {
 }
 
 close_window :: proc() { rl.CloseWindow() }
+
+// Shows or hides the OS cursor while it is over the window.
+set_cursor_visible :: proc(visible: bool) {
+	if visible { rl.ShowCursor() } else { rl.HideCursor() }
+}
 should_close :: proc() -> bool { return rl.WindowShouldClose() }
 
 // Translates raylib state into the game's event stream.
@@ -23,8 +28,10 @@ poll_events :: proc(ch: ^core.Event_Channel) {
 			released = rl.IsMouseButtonReleased(.LEFT),
 			down = rl.IsMouseButtonDown(.LEFT),
 			wheel = rl.GetMouseWheelMove(),
+			off_screen = !rl.IsCursorOnScreen(),
 		},
 	)
+	if rl.IsKeyPressed(.F2) { core.publish(ch, core.Cursor_Cycle{}) }
 
 	if rl.IsKeyPressed(.UP) || rl.IsKeyPressed(.W) { core.publish(ch, shared.Key_Input{.Up}) }
 	if rl.IsKeyPressed(.DOWN) || rl.IsKeyPressed(.S) { core.publish(ch, shared.Key_Input{.Down}) }

@@ -29,7 +29,7 @@ tokenize :: proc(eq: Equation) -> (out: Token_List) {
 	eq := eq
 	if eq.count == 0 { return }
 	alg_tokens_side(&eq, eq.lhs, .Left, NO_EXPR, &out)
-	if eq.rhs == NO_EXPR { return } // an expression: no "=" and no right side
+	if eq.rhs == NO_EXPR { return } 	// an expression: no "=" and no right side
 	tok_push(&out, .Operator, "=", NO_EXPR, .Left)
 	alg_tokens_side(&eq, eq.rhs, .Right, NO_EXPR, &out)
 	return

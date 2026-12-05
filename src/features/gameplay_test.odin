@@ -65,10 +65,10 @@ gp_context :: proc() -> Context {
 @(private = "file")
 gp_puzzle :: proc() -> Puzzle {
 	return {
-		title           = "THE ART OF ISOLATION",
-		brief           = "Preserve equivalence. Transform the formula into its final form.",
-		category        = .Algebra,
-		start           = "3(x − 4) + 8 = 2x + 17",
+		title = "THE ART OF ISOLATION",
+		brief = "Preserve equivalence. Transform the formula into its final form.",
+		category = .Algebra,
+		start = "3(x − 4) + 8 = 2x + 17",
 	}
 }
 
@@ -1014,8 +1014,8 @@ given_a_group_on_the_other_side_when_a_term_is_moved_across_then_the_chip_lands_
 	t: ^testing.T,
 ) {
 	Case :: struct {
-		start:         string,
-		token:         int, // tile of the term being moved
+		start:          string,
+		token:          int, // tile of the term being moved
 		new_lo, new_hi: int, // result tiles of the appended term (sign + term)
 	}
 	cases := [?]Case {
@@ -1812,15 +1812,17 @@ given_the_fraction_puzzle_when_subtract_1_and_divide_by_2_are_applied_then_it_is
 	gp_tick(&state, 10)
 
 	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), "x = 7/2")
+	testing.expect_value(
+		t,
+		format_equation(workspace_current(&state.workspace), buf[:]),
+		"x = 7/2",
+	)
 	testing.expect(t, workspace_solved(&state.workspace), "x = 7/2 solves the puzzle")
 	testing.expect_value(t, state.elapsed, f32(12))
 }
 
 @(test)
-given_a_fractional_constant_when_balanced_then_the_chip_shows_the_fraction :: proc(
-	t: ^testing.T,
-) {
+given_a_fractional_constant_when_balanced_then_the_chip_shows_the_fraction :: proc(t: ^testing.T) {
 	ctx := gp_context()
 	state := gp_open_fraction(&ctx, "x + 1/2 = 3")
 
@@ -1832,7 +1834,11 @@ given_a_fractional_constant_when_balanced_then_the_chip_shows_the_fraction :: pr
 	capture: Gameplay_Test_Capture
 	gp_tick(&state, GP_BALANCE_DURATION * 0.3)
 	gp_draw(&state, ctx, &capture)
-	testing.expect(t, gp_has_in_order(&capture, {"−", "1", "2"}), "the chip stacks 1 over 2 after the sign")
+	testing.expect(
+		t,
+		gp_has_in_order(&capture, {"−", "1", "2"}),
+		"the chip stacks 1 over 2 after the sign",
+	)
 	testing.expect(t, !gp_has(&capture, "−1/2"), "the chip is not drawn inline")
 }
 
@@ -1975,13 +1981,15 @@ given_an_arithmetic_puzzle_when_gameplay_opens_then_its_category_rules_and_goal_
 
 	info := CATEGORIES[.Arithmetic]
 	gp_expect_all(t, &capture, {info.objective, info.rule, info.completion_rule, "14"})
-	testing.expect(t, !gp_has(&capture, "x alone on the left, equal to a number."), "no algebra rule")
+	testing.expect(
+		t,
+		!gp_has(&capture, "x alone on the left, equal to a number."),
+		"no algebra rule",
+	)
 }
 
 @(test)
-given_an_arithmetic_puzzle_when_played_through_the_tiles_then_it_is_solved :: proc(
-	t: ^testing.T,
-) {
+given_an_arithmetic_puzzle_when_played_through_the_tiles_then_it_is_solved :: proc(t: ^testing.T) {
 	ctx := gp_context()
 	first, _ := first_puzzle_in(.Arithmetic)
 	state := init_gameplay(&ctx, PUZZLES[first], gp_run())

@@ -197,15 +197,7 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 	if filter, ok := w.filter.?; ok {
 		subtitle = fmt.bprintf(filtered_buf[:], "%s · %s", subtitle, CATEGORIES[filter].name)
 	}
-	gp_text(
-		v,
-		subtitle,
-		x,
-		p.y + 61,
-		14,
-		GP_MUTED,
-		s.fonts.ui,
-	)
+	gp_text(v, subtitle, x, p.y + 61, 14, GP_MUTED, s.fonts.ui)
 	gp_hline(v, x, p.y + 83, p.w - 44, GP_DIVIDER)
 
 	if w.entry_count > 0 {
@@ -275,7 +267,15 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 
 	title := label_str(&view.title)
 	title_w := chip.x - x - 8
-	gp_text(v, title, x, title_y, gp_fit(v, title, 17, title_w, 12, s.fonts.ui), GP_TEXT, s.fonts.ui)
+	gp_text(
+		v,
+		title,
+		x,
+		title_y,
+		gp_fit(v, title, 17, title_w, 12, s.fonts.ui),
+		GP_TEXT,
+		s.fonts.ui,
+	)
 	// Rules use the UI font: the math font has no → glyph.
 	rule := label_str(&view.rule)
 	gp_text(v, rule, x, rule_y, gp_fit(v, rule, 13, text_w, 10, s.fonts.ui), GP_AMBER, s.fonts.ui)

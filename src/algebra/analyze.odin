@@ -10,10 +10,10 @@ Term_Kind :: enum {
 
 @(private = "package")
 Term_Info :: struct {
-	node:  Expr_Id, // the additive term's node
-	kind:  Term_Kind,
-	value: Rational, // signed constant / signed coefficient / signed multiplier
-	name:  u8, // variable letter (0 for constants)
+	node:    Expr_Id, // the additive term's node
+	kind:    Term_Kind,
+	value:   Rational, // signed constant / signed coefficient / signed multiplier
+	name:    u8, // variable letter (0 for constants)
 	inner:   Expr_Id, // Group: the sum inside the brackets
 	neg:     bool, // final sign in the sum
 	product: bool, // Const written as "a × b": evaluated by Multiply_Constants first

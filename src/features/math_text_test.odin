@@ -21,7 +21,10 @@ reconstruct :: proc(l: Math_Layout, buf: ^strings.Builder) -> string {
 		if p.kind == .Bar { continue }
 		strings.write_string(buf, p.text)
 		// A numerator is the text piece directly followed by its denominator and bar.
-		if i + 2 < l.count && l.pieces[i + 2].kind == .Bar && l.pieces[i + 1].kind == .Text && p.dy < 0 {
+		if i + 2 < l.count &&
+		   l.pieces[i + 2].kind == .Bar &&
+		   l.pieces[i + 1].kind == .Text &&
+		   p.dy < 0 {
 			strings.write_byte(buf, '/')
 		}
 	}
@@ -29,9 +32,7 @@ reconstruct :: proc(l: Math_Layout, buf: ^strings.Builder) -> string {
 }
 
 @(test)
-given_text_without_a_fraction_when_laid_out_then_it_is_one_unchanged_piece :: proc(
-	t: ^testing.T,
-) {
+given_text_without_a_fraction_when_laid_out_then_it_is_one_unchanged_piece :: proc(t: ^testing.T) {
 	l := layout("3(x − 4) + 8 = 2x + 17")
 	testing.expect_value(t, l.fractions, 0)
 	testing.expect_value(t, l.count, 1)
@@ -60,9 +61,7 @@ given_x_equals_7_over_2_when_laid_out_then_7_sits_over_a_bar_over_2 :: proc(t: ^
 }
 
 @(test)
-given_a_negative_fraction_when_laid_out_then_the_sign_stays_on_the_line :: proc(
-	t: ^testing.T,
-) {
+given_a_negative_fraction_when_laid_out_then_the_sign_stays_on_the_line :: proc(t: ^testing.T) {
 	l := layout("−7/2")
 	testing.expect_value(t, l.fractions, 1)
 	testing.expect_value(t, l.pieces[0].text, "−")
@@ -71,9 +70,7 @@ given_a_negative_fraction_when_laid_out_then_the_sign_stays_on_the_line :: proc(
 }
 
 @(test)
-given_a_multi_digit_fraction_when_laid_out_then_it_is_narrower_than_inline :: proc(
-	t: ^testing.T,
-) {
+given_a_multi_digit_fraction_when_laid_out_then_it_is_narrower_than_inline :: proc(t: ^testing.T) {
 	stacked := layout("21/4").width
 	inline := gp_text_width(nil, 1, "21/4", SIZE, {})
 	testing.expect(t, stacked < inline)
@@ -103,18 +100,14 @@ given_a_slash_without_digits_on_both_sides_when_laid_out_then_it_stays_inline ::
 }
 
 @(test)
-given_an_operation_chip_when_laid_out_then_the_operator_stays_on_the_line :: proc(
-	t: ^testing.T,
-) {
+given_an_operation_chip_when_laid_out_then_the_operator_stays_on_the_line :: proc(t: ^testing.T) {
 	l := layout("÷−3/4")
 	testing.expect_value(t, l.fractions, 1)
 	testing.expect_value(t, l.pieces[0].text, "÷−")
 }
 
 @(test)
-given_more_fractions_than_pieces_when_laid_out_then_the_rest_stays_inline :: proc(
-	t: ^testing.T,
-) {
+given_more_fractions_than_pieces_when_laid_out_then_the_rest_stays_inline :: proc(t: ^testing.T) {
 	b := strings.builder_make(context.temp_allocator)
 	for i in 0 ..< 20 {
 		if i > 0 { strings.write_string(&b, " + ") }
@@ -156,8 +149,14 @@ prop_layout_reconstructs_the_source_text :: proc(t: ^testing.T) {
 		right: f32 = 0
 		for i in 0 ..< l.count {
 			p := l.pieces[i]
-			if p.dy != 0 && p.kind == .Text { continue } // numerator / denominator: inside the bar
-			if !testing.expectf(t, p.x >= right - 0.001, "%q: piece %d overlaps", text, i) { return }
+			if p.dy != 0 && p.kind == .Text { continue } 	// numerator / denominator: inside the bar
+			if !testing.expectf(
+				t,
+				p.x >= right - 0.001,
+				"%q: piece %d overlaps",
+				text,
+				i,
+			) { return }
 			right = p.x + p.w
 		}
 		testing.expect(t, l.width >= right - 0.001)

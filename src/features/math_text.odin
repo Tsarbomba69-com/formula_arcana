@@ -84,8 +84,26 @@ math_layout :: proc(
 		axis := -size * MATH_AXIS_RAISE
 
 		x += size * MATH_FRAC_SPACE
-		math_push_text(&l, measure, scale, num, x + (bar_w - num_w) / 2, axis - size * MATH_FRAC_SHIFT, small, font)
-		math_push_text(&l, measure, scale, den, x + (bar_w - den_w) / 2, axis + size * MATH_FRAC_SHIFT, small, font)
+		math_push_text(
+			&l,
+			measure,
+			scale,
+			num,
+			x + (bar_w - num_w) / 2,
+			axis - size * MATH_FRAC_SHIFT,
+			small,
+			font,
+		)
+		math_push_text(
+			&l,
+			measure,
+			scale,
+			den,
+			x + (bar_w - den_w) / 2,
+			axis + size * MATH_FRAC_SHIFT,
+			small,
+			font,
+		)
 		l.pieces[l.count] = {
 			kind = .Bar,
 			x    = x,

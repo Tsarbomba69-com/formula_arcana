@@ -27,11 +27,12 @@ viewport_of :: proc(w, h: i32) -> Viewport {
 // ---- Input events (edges, not levels) --------------------------------------
 
 Mouse_Input :: struct {
-	position: Vec2, // real pixels
-	pressed:  bool, // went down this frame
-	released: bool, // went up this frame
-	down:     bool, // button remains held this frame
-	wheel:    f32, // vertical wheel delta; positive scrolls up
+	position:   Vec2, // real pixels
+	pressed:    bool, // went down this frame
+	released:   bool, // went up this frame
+	down:       bool, // button remains held this frame
+	wheel:      f32, // vertical wheel delta; positive scrolls up
+	off_screen: bool, // the pointer is outside the window
 }
 
 Nav_Key :: enum {

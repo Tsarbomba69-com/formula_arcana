@@ -533,7 +533,8 @@ alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move
 				continue
 			}
 			if t.kind != .Var && t.kind != .Const { continue }
-			kind := rational_is_negative(t.value) ? Move_Kind.Add_To_Both : Move_Kind.Subtract_From_Both
+			kind :=
+				rational_is_negative(t.value) ? Move_Kind.Add_To_Both : Move_Kind.Subtract_From_Both
 			candidate := Move{kind, side, t.node, {abs_rational(t.value), t.kind == .Var}}
 			already_listed := false
 			for existing in moves.items[:moves.count] {

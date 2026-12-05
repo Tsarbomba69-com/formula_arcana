@@ -20,14 +20,28 @@ Graphics_Settings :: struct {
 	vsync:      bool,
 }
 
+// The pointer's look; the art for each lives in features.CURSORS.
+Cursor_Style :: enum u8 {
+	System, // the OS cursor
+	Crystal,
+	Staff,
+	Apparatus,
+	Compass,
+	Constellation,
+	Quill,
+	Rune_Arrow,
+}
+
 Config :: struct {
 	audio:    Audio_Settings,
 	graphics: Graphics_Settings,
+	cursor:   Cursor_Style,
 }
 
 default_config :: proc() -> Config {
 	return {
 		audio = {master_volume = 0.8, music_volume = 0.5, sfx_volume = 1.0},
 		graphics = {fullscreen = false, resolution = {1280, 720}, vsync = true},
+		cursor = .Crystal,
 	}
 }

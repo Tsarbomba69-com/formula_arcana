@@ -181,11 +181,11 @@ bot_context :: proc() -> features.Context {
 		renderer = {
 			measure_text = bot_measure_text,
 			draw_text = bot_capture_text,
-			fill_rect = proc(_: shared.Rect, _: shared.Color) {},
-			outline_rect = proc(_: shared.Rect, _: f32, _: shared.Color) {},
-			draw_texture = proc(_: shared.Texture_Id, _: shared.Rect, _: shared.Color) {},
-			begin_clip = proc(_: shared.Rect) {},
-			end_clip = proc() {},
+			fill_rect = proc(_: shared.Rect, _: shared.Color) {  },
+			outline_rect = proc(_: shared.Rect, _: f32, _: shared.Color) {  },
+			draw_texture = proc(_: shared.Texture_Id, _: shared.Rect, _: shared.Color) {  },
+			begin_clip = proc(_: shared.Rect) {  },
+			end_clip = proc() {  },
 		},
 	}
 }
@@ -223,13 +223,19 @@ bot_click :: proc(s: ^features.Gameplay_State, node: int) -> core.Navigation {
 			bot_show(s)
 		}
 		status.pointer_down = true
-		_ = features.update_gameplay(s, {shared.Mouse_Input{position = p, pressed = true, down = true}})
+		_ = features.update_gameplay(
+			s,
+			{shared.Mouse_Input{position = p, pressed = true, down = true}},
+		)
 		for _ in 0 ..< BOT_PRESS_FRAMES {
 			_ = features.update_gameplay(s, {shared.Mouse_Input{position = p, down = true}})
 			bot_show(s)
 		}
 		status.pointer_down = false
-		navigation := features.update_gameplay(s, {shared.Mouse_Input{position = p, released = true}})
+		navigation := features.update_gameplay(
+			s,
+			{shared.Mouse_Input{position = p, released = true}},
+		)
 		bot_show(s)
 		return navigation
 	}
@@ -400,7 +406,13 @@ bot_check_state :: proc(run: ^Run, s: ^features.Gameplay_State, path: string) {
 	if !features.workspace_solved(w) {
 		all := features.valid_moves(current)
 		if all.count == 0 {
-			bot_fail(run, path, .Dead_End, "%q offers no move but is not solved", bot_text(current))
+			bot_fail(
+				run,
+				path,
+				.Dead_End,
+				"%q offers no move but is not solved",
+				bot_text(current),
+			)
 		}
 	}
 
@@ -509,11 +521,15 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 				if balance.alignment.source_to_result[k] < 0 { unchanged = false }
 			}
 			// A flipped sign changes the term too: "2x" → "−2x" keeps both tiles.
-			if first := balance.alignment.source_to_result[balance.merge_lo]; unchanged && first > 0 {
+			if first := balance.alignment.source_to_result[balance.merge_lo];
+			   unchanged && first > 0 {
 				sign := balance.result_tokens.items[first - 1]
 				is_sign :=
-					features.label_str(&sign.text) == "+" || features.label_str(&sign.text) == "−"
-				if sign.kind == .Operator && is_sign && !balance.alignment.result_matched[first - 1] {
+					features.label_str(&sign.text) == "+" ||
+					features.label_str(&sign.text) == "−"
+				if sign.kind == .Operator &&
+				   is_sign &&
+				   !balance.alignment.result_matched[first - 1] {
 					unchanged = false
 				}
 			}
@@ -531,7 +547,15 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 		}
 		first := &run.frames[1]
 		bot_draw(s, run.ctx, first)
-		bot_expect_continuous(run, path, .Start_Continuity, "first frame vs before", s, first, still_before)
+		bot_expect_continuous(
+			run,
+			path,
+			.Start_Continuity,
+			"first frame vs before",
+			s,
+			first,
+			still_before,
+		)
 		for fraction in ([?]f32{0.25, 0.5, 0.75}) {
 			for a.duration > 0 && a.elapsed < a.duration * fraction { bot_tick(s, BOT_FRAME) }
 			bot_draw(s, run.ctx, &run.frames[2]) // must not crash mid-animation
@@ -548,16 +572,30 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 	bot_draw(s, run.ctx, still_after)
 	if animated {
 		// frames[2] still holds the last animated frame drawn above.
-		bot_expect_continuous(run, path, .End_Continuity, "last frame vs after", s, &run.frames[2], still_after)
+		bot_expect_continuous(
+			run,
+			path,
+			.End_Continuity,
+			"last frame vs after",
+			s,
+			&run.frames[2],
+			still_after,
+		)
 	}
 
 	// Undo restores the formula and rewinds this move's own animation.
 	undo := new_clone(s^, context.temp_allocator)
 	bot_key(undo, .Undo)
 	if bot_current_text(undo) != before_text {
-		bot_fail(run, path, .Undo, "undo gives %q, expected %q", bot_current_text(undo), before_text)
-	} else if undo.formula_animation.duration <= 0 ||
-	   undo.formula_animation.playback != .Rewind {
+		bot_fail(
+			run,
+			path,
+			.Undo,
+			"undo gives %q, expected %q",
+			bot_current_text(undo),
+			before_text,
+		)
+	} else if undo.formula_animation.duration <= 0 || undo.formula_animation.playback != .Rewind {
 		bot_fail(run, path, .Undo, "undo of %v plays no rewind", move.kind)
 	} else {
 		// A rewind replays this move's frames backwards, so its edges are the
@@ -594,16 +632,31 @@ bot_explore :: proc(run: ^Run, s: ^features.Gameplay_State, path: string, depth:
 			chosen := new_clone(s^, context.temp_allocator)
 			_ = bot_click(chosen, chosen.tile_nodes[tile])
 			if !bot_reveal_card(chosen, card) {
-				bot_fail(run, path, .Apply, "move card %d of tile %d cannot be scrolled into view", card, tile)
+				bot_fail(
+					run,
+					path,
+					.Apply,
+					"move card %d of tile %d cannot be scrolled into view",
+					card,
+					tile,
+				)
 				continue
 			}
 			_ = bot_click(chosen, chosen.move_nodes[card])
 			w := &chosen.workspace
 			if w.selected_move != card {
-				bot_fail(run, path, .Apply, "clicking move card %d selected %d", card, w.selected_move)
+				bot_fail(
+					run,
+					path,
+					.Apply,
+					"clicking move card %d selected %d",
+					card,
+					w.selected_move,
+				)
 				continue
 			}
-			action := features.describe_move(features.workspace_current(w), w.moves.items[card]).action
+			action :=
+				features.describe_move(features.workspace_current(w), w.moves.items[card]).action
 			if bot_check_move(run, chosen, path) {
 				bot_check_state(run, chosen, bot_join(path, features.label_str(&action)))
 				bot_explore(run, chosen, bot_join(path, features.label_str(&action)), depth - 1)
@@ -735,7 +788,13 @@ play_puzzle :: proc(
 	}
 	step := features.workspace_step(&s.workspace)
 	if s.workspace.moves.count != 0 {
-		bot_fail(&run, path, .Solved_State, "a solved puzzle lists %d moves", s.workspace.moves.count)
+		bot_fail(
+			&run,
+			path,
+			.Solved_State,
+			"a solved puzzle lists %d moves",
+			s.workspace.moves.count,
+		)
 	}
 	_ = bot_click(s, s.apply_node)
 	if features.workspace_step(&s.workspace) != step {
@@ -782,5 +841,11 @@ play_catalog_watched :: proc(
 
 // One line per violation, grouped as the test prints them.
 format_violation :: proc(v: Violation) -> string {
-	return fmt.tprintf("[%v] %s: %s\n    path: %s", v.check, v.puzzle, v.detail, v.path == "" ? "(start)" : v.path)
+	return fmt.tprintf(
+		"[%v] %s: %s\n    path: %s",
+		v.check,
+		v.puzzle,
+		v.detail,
+		v.path == "" ? "(start)" : v.path,
+	)
 }

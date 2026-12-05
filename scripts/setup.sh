@@ -5,9 +5,12 @@
 # compiler, odinfmt/OLS) and runs the test suite, so a fresh clone is ready
 # to contribute. Safe to re-run: anything already present is left alone.
 #
-# Usage: ./scripts/setup.sh [--check] [--yes] [--no-ols] [--skip-tests] [--prefix DIR]
+# Usage: ./scripts/setup.sh [--check] [--yes] [--update-odin] [--no-ols] [--skip-tests] [--prefix DIR]
 #   --check       Only report what is missing; install nothing.
-#   --yes         Don't ask before installing system packages.
+#   --yes         Don't ask before installing anything.
+#   --update-odin Install the latest Odin release even when an older odin
+#                 that this script didn't install is on PATH, and repoint
+#                 that odin's symlink (e.g. /usr/local/bin/odin) at it.
 #   --no-ols      Skip odinfmt and the OLS language server.
 #   --skip-tests  Don't run ./build.sh test at the end.
 #   --prefix DIR  Where Odin/OLS go (default: ~/.local). Binaries are linked
@@ -18,6 +21,7 @@ CHECK_ONLY=0
 ASSUME_YES=0
 WITH_OLS=1
 RUN_TESTS=1
+UPDATE_ODIN=0
 PREFIX="${HOME}/.local"
 
 while [ $# -gt 0 ]; do
@@ -27,7 +31,8 @@ while [ $# -gt 0 ]; do
         --no-ols) WITH_OLS=0 ;;
         --skip-tests) RUN_TESTS=0 ;;
         --prefix) shift; PREFIX="${1:?--prefix needs a directory}" ;;
-        -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --update-odin) UPDATE_ODIN=1 ;;
+        -h | --help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -81,7 +86,15 @@ if command -v apt-get >/dev/null 2>&1; then
     PACKAGES=(git curl tar clang libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev
         libxinerama-dev libxi-dev libxext-dev libxfixes-dev libxxf86vm-dev)
     pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
-    pkg_install() { sudo apt-get update && sudo apt-get install --yes "$@"; }
+    pkg_install() {
+        # A broken third-party repo makes `apt-get update` fail even though
+        # the packages we need come from the distro's own archive: go on.
+        if ! sudo apt-get update; then
+            warn "apt-get update reported errors (often a broken repo under /etc/apt/sources.list.d);"
+            warn "trying the install with the package lists apt already has"
+        fi
+        sudo apt-get install --yes "$@"
+    }
 elif command -v dnf >/dev/null 2>&1; then
     PKG_MGR="dnf"
     PACKAGES=(git curl tar clang mesa-libGL-devel libX11-devel libXcursor-devel libXrandr-devel
@@ -118,7 +131,19 @@ step_system_packages() {
     missing "missing: ${needed[*]}"
     [ "${CHECK_ONLY}" -eq 1 ] && return
     if confirm "Install them with sudo ${PKG_MGR}?"; then
-        pkg_install "${needed[@]}"
+        # Judge by what is installed afterwards, not the exit code: apt also
+        # fails when some unrelated, already-broken package can't configure.
+        local failed=0 still=()
+        pkg_install "${needed[@]}" || failed=1
+        for pkg in "${needed[@]}"; do
+            pkg_installed "${pkg}" || still+=("${pkg}")
+        done
+        if [ ${#still[@]} -gt 0 ]; then
+            die "${PKG_MGR} could not install: ${still[*]} (see its output above)"
+        fi
+        if [ "${failed}" -eq 1 ]; then
+            warn "${PKG_MGR} reported errors, but only for packages this project doesn't use"
+        fi
         MISSING=$((MISSING - 1))
         ok "installed ${#needed[@]} packages"
     else
@@ -159,6 +184,29 @@ install_odin() {
     ok "installed Odin ${tag} -> ${BIN_DIR}/odin"
 }
 
+# Points an odin on PATH that this script didn't install at the one it just
+# installed, so the update takes effect without editing PATH.
+relink_odin() {
+    local odin_path="$1" new="${ODIN_HOME}/current/odin"
+    [ "${odin_path}" = "${BIN_DIR}/odin" ] && return
+    if [ ! -L "${odin_path}" ]; then
+        warn "${odin_path} is a regular file, not a symlink, and comes first on PATH:"
+        warn "remove it, or put ${BIN_DIR} before $(dirname "${odin_path}") in PATH"
+        return
+    fi
+    if [ -w "$(dirname "${odin_path}")" ]; then
+        ln -sf "${new}" "${odin_path}"
+    elif confirm "Point ${odin_path} at the new Odin (needs sudo)?"; then
+        sudo ln -sf "${new}" "${odin_path}" || die "could not update ${odin_path}"
+    else
+        warn "left ${odin_path} as it was; it still runs the old compiler"
+        return
+    fi
+    hash -r
+    ok "${odin_path} -> ${new}"
+    ok "now: $("${odin_path}" version | sed 's/^.* version /odin version /')"
+}
+
 step_odin() {
     section "Odin compiler"
     local release tag url latest_month have have_month odin_path
@@ -187,9 +235,12 @@ step_odin() {
             [ "${CHECK_ONLY}" -eq 1 ] && return
             install_odin "${tag}" "${url}"
             MISSING=$((MISSING - 1))
+        elif [ "${UPDATE_ODIN}" -eq 1 ] && [ "${CHECK_ONLY}" -eq 0 ]; then
+            install_odin "${tag}" "${url}"
+            relink_odin "${odin_path}"
         else
-            warn "${have} is older than the latest release ${tag}, which CI uses:"
-            warn "update ${odin_path} or CI may reject code that passes locally"
+            warn "${have} is older than the latest release ${tag}, which CI uses;"
+            warn "update it with: ./scripts/setup.sh --update-odin"
         fi
         return
     fi

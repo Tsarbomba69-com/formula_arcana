@@ -23,6 +23,9 @@ EVENT_TICK_INPUT :: 4
 EVENT_FLAG_PRESSED :: 1 << 0
 EVENT_FLAG_RELEASED :: 1 << 1
 EVENT_FLAG_DOWN :: 1 << 2
+// The pointer is outside the window. Set only by hosts that know; a host built
+// before this flag never sets it, which reads as "on screen".
+EVENT_FLAG_OFF_SCREEN :: 1 << 3
 
 // Navigation key values. These are ABI values, not core.Nav_Key values.
 KEY_UP :: 1
@@ -33,6 +36,7 @@ KEY_CONFIRM :: 5
 KEY_BACK :: 6
 KEY_UNDO :: 7
 KEY_PAUSE :: 8
+KEY_NEXT_CURSOR :: 9 // F2: cycle cursor styles; not a navigation key
 
 
 // A flat, ABI-safe representation of the current application's events.
@@ -118,26 +122,32 @@ Host_Draw_Melt_Proc :: proc "c" (
 	melt, seed, time, tile_height: f32,
 )
 
+// ---- v3 optional extension: cursor ----
+// Shows (1) or hides (0) the OS cursor over the window, for a module that draws
+// its own.
+Host_Set_Cursor_Visible_Proc :: proc "c" (user_data: rawptr, visible: u32)
+
 Host_API :: struct {
-	abi_version:  u32,
-	struct_size:  u32,
-	user_data:    rawptr,
-	log:          Host_Log_Proc,
-	load_texture: Host_Load_Texture_Proc,
-	load_font:    Host_Load_Font_Proc,
-	measure_text: Host_Measure_Text_Proc,
-	draw_text:    Host_Draw_Text_Proc,
-	fill_rect:    Host_Fill_Rect_Proc,
-	outline_rect: Host_Outline_Rect_Proc,
-	draw_texture: Host_Draw_Texture_Proc,
-	begin_clip:   Host_Begin_Clip_Proc,
-	end_clip:     Host_End_Clip_Proc,
+	abi_version:        u32,
+	struct_size:        u32,
+	user_data:          rawptr,
+	log:                Host_Log_Proc,
+	load_texture:       Host_Load_Texture_Proc,
+	load_font:          Host_Load_Font_Proc,
+	measure_text:       Host_Measure_Text_Proc,
+	draw_text:          Host_Draw_Text_Proc,
+	fill_rect:          Host_Fill_Rect_Proc,
+	outline_rect:       Host_Outline_Rect_Proc,
+	draw_texture:       Host_Draw_Texture_Proc,
+	begin_clip:         Host_Begin_Clip_Proc,
+	end_clip:           Host_End_Clip_Proc,
 
 	// Optional fields: append only, never reorder. A host built before a field
 	// existed reports a struct_size that does not cover it.
-	begin_layer:  Host_Begin_Layer_Proc,
-	end_layer:    Host_End_Layer_Proc,
-	draw_melt:    Host_Draw_Melt_Proc,
+	begin_layer:        Host_Begin_Layer_Proc,
+	end_layer:          Host_End_Layer_Proc,
+	draw_melt:          Host_Draw_Melt_Proc,
+	set_cursor_visible: Host_Set_Cursor_Visible_Proc,
 }
 
 // Size of the v3 table before any optional field: the minimum a module accepts.
@@ -157,6 +167,13 @@ host_api_has_layers :: proc(host: ^Host_API) -> bool {
 	end := u32(offset_of(Host_API, draw_melt) + size_of(Host_Draw_Melt_Proc))
 	if host.struct_size < end { return false }
 	return host.begin_layer != nil && host.end_layer != nil && host.draw_melt != nil
+}
+
+// The cursor callback lies inside the host's struct_size and is set.
+host_api_has_cursor :: proc(host: ^Host_API) -> bool {
+	if !host_api_is_compatible(host) { return false }
+	end := u32(offset_of(Host_API, set_cursor_visible) + size_of(Host_Set_Cursor_Visible_Proc))
+	return host.struct_size >= end && host.set_cursor_visible != nil
 }
 
 // Module entry points. The host resolves the exported

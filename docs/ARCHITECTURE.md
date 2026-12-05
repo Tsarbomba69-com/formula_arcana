@@ -122,9 +122,13 @@ Platform wraps Raylib window operations, rendering, and texture/font loading. It
 
 Shared defines backend-neutral values and contracts used across package boundaries: vectors, rectangles, viewport scaling, input event values, resource IDs, colors, and the renderer procedure table. Keep this layer small and independent of Raylib and feature-specific state.
 
+### Cursor
+
+The game draws its own pointer (`src/features/cursor.odin`): a sprite from `assets/cursors/`, drawn by the module after the active screen, while the host hides the OS cursor through the optional `set_cursor_visible` ABI callback. Each style is one `CURSORS` entry (image path, hotspot as a fraction of the image, drawn size in design units) keyed by `core.Cursor_Style`. **F2** cycles the styles in-game and briefly shows the style's name. The cursor falls back to the OS cursor when a sprite fails to load, when the style is `System`, or when the host predates the callback. `scripts/make_cursors.py` regenerates the prototype sprites; hand-made PNGs can replace them directly.
+
 ### Assets and build
 
-`assets/` contains the menu background image and the UI, display, monospace, and math fonts. `build.sh` provides `format`, `build`, `module`, `run`, `test`, and `clean` commands; build artifacts go under `bin/`. The test command runs the `core`, `features`, and `algebra` package suites with the vet flags used by the build.
+`assets/` contains the menu background image, the UI, display, monospace, and math fonts, and the cursor sprites (`assets/cursors/`). `build.sh` provides `format`, `build`, `module`, `run`, `test`, and `clean` commands; build artifacts go under `bin/`. The test command runs the `core`, `features`, and `algebra` package suites with the vet flags used by the build.
 
 ## Dependency direction
 
@@ -227,7 +231,7 @@ The host/module boundary is a C ABI boundary, not an ordinary Odin package inter
 
 ### Snapshot format currently implemented
 
-The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is two `u32` words (8 bytes): a module state version followed by a screen-category value. Version 1 preserves the active screen category only. Focus, pending settings, and other screen-local state are recreated from defaults.
+The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is three `u32` words (12 bytes): a module state version, a screen-category value, and the cursor style. Version 1 preserves the active screen category and cursor style only; a snapshot from before the cursor existed stops after 8 bytes and the cursor falls back to its default. Focus, pending settings, and other screen-local state are recreated from defaults.
 
 The host queries the required size, allocates a host-owned buffer, asks the module to write it, and verifies the byte count. The loader rejects snapshot creation failures and snapshots larger than 16 MiB. The module currently initializes to the main menu if the snapshot is absent, shorter than 8 bytes, or has an unrecognized version; it does not implement a general migration system. Update this document and tests if the format or fallback behavior changes.
 

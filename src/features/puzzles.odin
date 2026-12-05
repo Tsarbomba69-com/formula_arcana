@@ -70,12 +70,12 @@ move_category :: proc(kind: Move_Kind) -> Category {
 	case .Multiply_Constants, .Combine_Constants, .Distribute, .Commute, .Associate:
 		return .Arithmetic
 	case .Combine_Like_Terms,
-	     .Add_To_Both,
-	     .Subtract_From_Both,
-	     .Divide_Both,
-	     .Multiply_Both,
-	     .Apply_Function,
-	     .Swap_Sides:
+		 .Add_To_Both,
+		 .Subtract_From_Both,
+		 .Divide_Both,
+		 .Multiply_Both,
+		 .Apply_Function,
+		 .Swap_Sides:
 		return .Algebra
 	}
 	return .Algebra
@@ -112,11 +112,11 @@ PUZZLES := [?]Puzzle {
 	},
 	{
 		// Path: Distribute → Combine → Subtract 2x → Add 2 → 3x = 18 → Divide by 3.
-		title = "CLEAR THE COEFFICIENT",
+		title    = "CLEAR THE COEFFICIENT",
 		category = .Algebra,
-		start = "5(x − 1) + 3 = 2x + 16",
-		rating = 2,
-		brief = "Preserve equivalence. Divide away what binds the unknown.",
+		start    = "5(x − 1) + 3 = 2x + 16",
+		rating   = 2,
+		brief    = "Preserve equivalence. Divide away what binds the unknown.",
 	},
 	{
 		title = "UNKNOWNS ON BOTH SIDES",
@@ -127,11 +127,11 @@ PUZZLES := [?]Puzzle {
 	},
 	{
 		// Path: Distribute → Combine like terms → Subtract 6 → −x = 5 → Multiply by −1.
-		title = "FLIP THE SIGN",
+		title    = "FLIP THE SIGN",
 		category = .Algebra,
-		start = "3(2 − x) + 2x = 11",
-		rating = 2,
-		brief = "Preserve equivalence. A negative unknown is not yet free.",
+		start    = "3(2 − x) + 2x = 11",
+		rating   = 2,
+		brief    = "Preserve equivalence. A negative unknown is not yet free.",
 	},
 	{
 		title = "THE NEGATIVE DIVISOR",

@@ -7,8 +7,12 @@ Window_Resized :: struct {
 	width, height: i32,
 }
 
+// F2: switch to the next cursor style (for trying cursor art).
+Cursor_Cycle :: struct {}
+
 Event :: union {
 	Window_Resized,
+	Cursor_Cycle,
 	shared.Mouse_Input,
 	shared.Key_Input,
 	shared.Tick_Input,

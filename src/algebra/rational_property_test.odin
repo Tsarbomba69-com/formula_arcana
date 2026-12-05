@@ -56,7 +56,13 @@ write_side :: proc(r: ^Test_Rng, b: ^Text) {
 			if k == 1 { text_write(b, "x") } else { text_write(b, "%dx", k) }
 		case:
 			used_group = true
-			text_write(b, "%d(%dx %s ", rng_range_i64(r, 2, 4), rng_range_i64(r, 1, 4), rng_bool(r) ? "+" : "-")
+			text_write(
+				b,
+				"%d(%dx %s ",
+				rng_range_i64(r, 2, 4),
+				rng_range_i64(r, 1, 4),
+				rng_bool(r) ? "+" : "-",
+			)
 			write_constant(r, b)
 			text_write(b, ")")
 		}
@@ -64,14 +70,7 @@ write_side :: proc(r: ^Test_Rng, b: ^Text) {
 }
 
 @(private = "file")
-gen_fraction_equation :: proc(
-	t: ^testing.T,
-	r: ^Test_Rng,
-	seed: u64,
-) -> (
-	eq: Equation,
-	ok: bool,
-) {
+gen_fraction_equation :: proc(t: ^testing.T, r: ^Test_Rng, seed: u64) -> (eq: Equation, ok: bool) {
 	b: Text
 	write_side(r, &b)
 	text_write(&b, " = ")
@@ -253,15 +252,30 @@ prop_rational_arithmetic_obeys_field_laws :: proc(t: ^testing.T) {
 		testing.expectf(t, distributed == expanded, "seed=%d: a(b + c) = ab + ac", seed)
 
 		neg_a := must(t, subtract_rational(zero, a), seed)
-		testing.expectf(t, must(t, add_rational(a, neg_a), seed) == zero, "seed=%d: a + (−a) = 0", seed)
+		testing.expectf(
+			t,
+			must(t, add_rational(a, neg_a), seed) == zero,
+			"seed=%d: a + (−a) = 0",
+			seed,
+		)
 
 		if a != zero {
 			inverse := must(t, divide_rational(one, a), seed)
-			testing.expectf(t, must(t, multiply_rational(a, inverse), seed) == one, "seed=%d: a × 1/a = 1", seed)
+			testing.expectf(
+				t,
+				must(t, multiply_rational(a, inverse), seed) == one,
+				"seed=%d: a × 1/a = 1",
+				seed,
+			)
 		}
 		if b != zero {
 			quotient := must(t, divide_rational(a, b), seed)
-			testing.expectf(t, must(t, multiply_rational(quotient, b), seed) == a, "seed=%d: (a ÷ b) × b = a", seed)
+			testing.expectf(
+				t,
+				must(t, multiply_rational(quotient, b), seed) == a,
+				"seed=%d: (a ÷ b) × b = a",
+				seed,
+			)
 		}
 	}
 }
@@ -336,7 +350,14 @@ prop_every_coefficient_equation_offers_one_scale_move_to_its_rational_solution :
 		if err != .None { continue }
 
 		moves := valid_moves(eq)
-		testing.expectf(t, moves.count == 1, "seed=%d %q: want 1 move, got %d", seed, src, moves.count)
+		testing.expectf(
+			t,
+			moves.count == 1,
+			"seed=%d %q: want 1 move, got %d",
+			seed,
+			src,
+			moves.count,
+		)
 		if moves.count != 1 { continue }
 		m := moves.items[0]
 		testing.expectf(t, is_scale_move(m), "seed=%d %q: offered %v", seed, src, m.kind)
@@ -390,7 +411,14 @@ prop_offered_moves_keep_coefficients_integer :: proc(t: ^testing.T) {
 			if moves.count == 0 { break }
 			m := moves.items[rng_range_i64(&rng, 0, i64(moves.count - 1))]
 			out, applied := apply_move(eq, m)
-			testing.expectf(t, applied, "seed=%d step=%d: offered %v must apply", seed, step, m.kind)
+			testing.expectf(
+				t,
+				applied,
+				"seed=%d step=%d: offered %v must apply",
+				seed,
+				step,
+				m.kind,
+			)
 			if !applied { break }
 			eq = out
 		}
@@ -489,7 +517,13 @@ prop_each_fraction_is_one_constant_tile :: proc(t: ^testing.T) {
 			src_buf: [48]u8
 			src := fmt.bprintf(src_buf[:], "x = %s", text)
 			_, err := parse_equation(src)
-			testing.expectf(t, err == .None, "seed=%d: tile %q is not a constant literal", seed, text)
+			testing.expectf(
+				t,
+				err == .None,
+				"seed=%d: tile %q is not a constant literal",
+				seed,
+				text,
+			)
 		}
 	}
 }
