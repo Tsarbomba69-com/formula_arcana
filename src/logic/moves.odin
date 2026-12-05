@@ -21,6 +21,15 @@ package logic
 //                    Backward: a ∧ b ∨ a ∧ c or (a ∨ b) ∧ (a ∨ c), where both
 //                    a's are the same formula. The shared part is on the left;
 //                    commute first to factor out a right-hand one.
+//
+// The simplifying laws are Forward only. Their constant, repeated or negated
+// part is on the right, like the shared part above (commute it there first):
+//   Identity           a ∧ ⊤ or a ∨ ⊥.
+//   Domination         a ∧ ⊥ or a ∨ ⊤.
+//   Complement         a ∧ ¬a or a ∨ ¬a, both a's the same formula.
+//   Idempotence        a ∧ a or a ∨ a, both a's the same formula.
+//   Absorption         a ∧ (a ∨ b) or a ∨ a ∧ b, both a's the same formula.
+//   Constant_Negation  ¬⊤ or ¬⊥.
 valid_moves :: proc(f: Formula, at: Formula_Id) -> (list: Move_List) {
 	f := f
 	for rule in Rule {
@@ -76,6 +85,14 @@ describe_move :: proc(f: Formula, m: Move) -> Move_View {
 	parts, ok := match_move(&f, m)
 	if !ok { return {} }
 	return {name = RULE_NAMES[m.rule], law = law_text(m.rule, parts.op)}
+}
+
+// Whether `rule` is a simplifying law: Forward only, and its result always has
+// fewer nodes than what it replaces. Such a move is undone with Undo, as no
+// move can rebuild what it removed.
+simplifies :: proc(rule: Rule) -> bool {
+	// TODO(logic chunk 6)
+	return false
 }
 
 // ---- Matching --------------------------------------------------------------
@@ -188,6 +205,9 @@ match_move :: proc(f: ^Formula, m: Move) -> (p: Parts, ok: bool) {
 		if left.op != dual(bin.op) || right.op != left.op { return }
 		if !same_node(f, left.left, f, right.left, 0) { return }
 		return {a = left.left, b = left.right, c = right.right, op = left.op}, true
+
+	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
+		return // TODO(logic chunk 6)
 	}
 	return
 }
@@ -327,6 +347,9 @@ rewritten :: proc(b: ^Builder, p: ^Parts) -> Formula_Id {
 		}
 		inner := emit_bin(b, dual(p.op), copy_tree(b, p.b, 0), copy_tree(b, p.c, 0))
 		return emit_bin(b, p.op, a(b, p), inner)
+
+	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
+		return NO_FORMULA // TODO(logic chunk 6): never reached while they don't match
 	}
 	return NO_FORMULA
 }
@@ -335,14 +358,20 @@ rewritten :: proc(b: ^Builder, p: ^Parts) -> Formula_Id {
 
 @(private = "file")
 RULE_NAMES := [Rule]string {
-	.Double_Negation = "Double negation",
-	.De_Morgan       = "De Morgan's law",
-	.Implication     = "Implication",
-	.Contraposition  = "Contraposition",
-	.Biconditional   = "Biconditional",
-	.Commutation     = "Commutation",
-	.Association     = "Association",
-	.Distribution    = "Distribution",
+	.Double_Negation   = "Double negation",
+	.De_Morgan         = "De Morgan's law",
+	.Implication       = "Implication",
+	.Contraposition    = "Contraposition",
+	.Biconditional     = "Biconditional",
+	.Commutation       = "Commutation",
+	.Association       = "Association",
+	.Distribution      = "Distribution",
+	.Identity          = "Identity",
+	.Domination        = "Domination",
+	.Complement        = "Complement",
+	.Idempotence       = "Idempotence",
+	.Absorption        = "Absorption",
+	.Constant_Negation = "Constant negation",
 }
 
 // The law as written, left ≡ right; `op` picks the case of a multi-case law.
@@ -368,6 +397,8 @@ law_text :: proc(rule: Rule, op: Connective) -> string {
 		return(
 				op == .And ? "a ∧ (b ∨ c) ≡ a ∧ b ∨ a ∧ c" : "a ∨ b ∧ c ≡ (a ∨ b) ∧ (a ∨ c)" \
 			)
+	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
+		return "" // TODO(logic chunk 6)
 	}
 	return ""
 }

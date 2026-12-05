@@ -111,7 +111,7 @@ Equivalence_Check :: struct {
 // or Backward (right → left). Each law keeps the formula's meaning, so no move
 // can break a proof; the puzzle is choosing which ones reach the goal.
 
-MAX_MOVES :: 12 // moves offered at one subformula (8 is the most any shape gets)
+MAX_MOVES :: 12 // moves offered at one subformula (9 is the most any shape gets)
 
 Rule :: enum {
 	Double_Negation, // ¬¬a ≡ a
@@ -122,6 +122,17 @@ Rule :: enum {
 	Commutation, // a ∧ b ≡ b ∧ a      a ∨ b ≡ b ∨ a      a ↔ b ≡ b ↔ a
 	Association, // (a ∧ b) ∧ c ≡ a ∧ (b ∧ c)      (a ∨ b) ∨ c ≡ a ∨ (b ∨ c)
 	Distribution, // a ∧ (b ∨ c) ≡ a ∧ b ∨ a ∧ c      a ∨ b ∧ c ≡ (a ∨ b) ∧ (a ∨ c)
+
+	// Simplifying laws (see `simplifies`): Forward only, and the result is
+	// always smaller. Their Backward direction would have to invent a part of
+	// the formula (which a in "⊤ ≡ a ∨ ¬a"?) or pick a case ("a ≡ a ∧ ⊤" or
+	// "a ∨ ⊥"?), and a Move has no room to say which.
+	Identity, // a ∧ ⊤ ≡ a      a ∨ ⊥ ≡ a
+	Domination, // a ∧ ⊥ ≡ ⊥      a ∨ ⊤ ≡ ⊤
+	Complement, // a ∧ ¬a ≡ ⊥      a ∨ ¬a ≡ ⊤
+	Idempotence, // a ∧ a ≡ a      a ∨ a ≡ a
+	Absorption, // a ∧ (a ∨ b) ≡ a      a ∨ a ∧ b ≡ a
+	Constant_Negation, // ¬⊤ ≡ ⊥      ¬⊥ ≡ ⊤
 }
 
 Direction :: enum {

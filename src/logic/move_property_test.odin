@@ -5,8 +5,9 @@ import "core:testing"
 // ============================================================================
 // Feature: moves can never break a proof
 //   Rule: on ANY formula, at ANY subformula, every offered move keeps the
-//         formula's meaning (checked by truth table), can be undone by its
-//         inverse, and the offer agrees exactly with what apply_move accepts.
+//         formula's meaning (checked by truth table); a two-way move can be
+//         undone by its inverse, and a simplifying move makes the formula
+//         smaller; and the offer agrees exactly with what apply_move accepts.
 //
 // Each test stops at its first failure: one counterexample is what you debug,
 // and thousands of repeats only flood the test runner.
@@ -15,7 +16,8 @@ import "core:testing"
 @(private = "file")
 MOVE_TRIALS :: 200
 
-// The move that undoes `m`, applied where m's result put the rewritten part.
+// The move that undoes a two-way move `m`, applied where m's result put the
+// rewritten part.
 // Commutation is its own inverse; every other law runs the other way.
 @(private = "file")
 inverse :: proc(m: Move, at: Formula_Id) -> Move {
@@ -40,7 +42,7 @@ given_random_formulas_when_every_offered_move_is_applied_then_meaning_is_kept_an
 	r := Rng {
 		state = 0xD1B54A32D192ED03,
 	}
-	applied, undone := 0, 0
+	applied, undone, simplified := 0, 0, 0
 	buf: [512]u8
 	for trial in 0 ..< MOVE_TRIALS {
 		// Given: a random formula.
@@ -80,8 +82,25 @@ given_random_formulas_when_every_offered_move_is_applied_then_meaning_is_kept_an
 				) {
 					return
 				}
-				// And: the inverse is offered where the rewrite landed, and
-				// applying it gives back the starting formula exactly.
+				// And: a simplifying move makes the formula strictly smaller.
+				// It has no inverse move (Undo restores it), so it stops here.
+				if simplifies(m.rule) {
+					if !testing.expectf(
+						t,
+						result.formula.count < f.count,
+						"trial %d: simplifying %v at node %d of %q does not shrink it",
+						trial,
+						m.rule,
+						node,
+						text,
+					) {
+						return
+					}
+					simplified += 1
+					continue
+				}
+				// And: a two-way move's inverse is offered where the rewrite
+				// landed, and applying it gives back the starting formula exactly.
 				back := inverse(m, result.at)
 				if !testing.expectf(
 					t,
@@ -113,7 +132,8 @@ given_random_formulas_when_every_offered_move_is_applied_then_meaning_is_kept_an
 	}
 	// Control: the trials really exercised moves (thousands, not a handful).
 	testing.expectf(t, applied > MOVE_TRIALS * 5, "only %d moves were applied", applied)
-	testing.expect_value(t, undone, applied)
+	testing.expect_value(t, undone + simplified, applied)
+	testing.expectf(t, simplified > 0, "no simplifying move was ever applied")
 }
 
 @(test)
