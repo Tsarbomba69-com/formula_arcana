@@ -10,6 +10,7 @@ package main
 // ============================================================================
 
 import "../../bot"
+import "../../core"
 import "../../features"
 import "../../platform"
 import "../../shared"
@@ -18,6 +19,7 @@ import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import rl "vendor:raylib"
 
 WINDOW_W :: 1280
@@ -25,6 +27,7 @@ WINDOW_H :: 720
 FLASH_SECONDS :: f32(4)
 
 USAGE :: `./build.sh bot [--puzzle N] [--only] [--depth D] [--speed X] [--no-pause]
+                   [--cursor NAME] [--cycle-cursors [S]]
 
   --puzzle N   start at catalog puzzle N (1-based; default 1)
   --only       play only that puzzle
@@ -32,9 +35,16 @@ USAGE :: `./build.sh bot [--puzzle N] [--only] [--depth D] [--speed X] [--no-pau
                (0 = just solve it; default 1; the CI run uses 2)
   --speed X    playback speed (default 1; 0.125 … 16)
   --no-pause   keep playing when a rule is broken
+  --cursor NAME        draw the bot's pointer with that game cursor
+                       (crystal, staff, apparatus, compass, constellation,
+                       quill, rune_arrow; system = the plain debug dot)
+  --cycle-cursors [S]  switch to the next game cursor every S seconds of
+                       playback (default 5), to compare them in play
 
 Keys: Space pause/resume · . one frame (paused) · → faster · ← slower ·
-      N next puzzle · Esc quit`
+      N next puzzle · F2 next cursor · Esc quit`
+
+CYCLE_SECONDS_DEFAULT :: f32(5)
 
 Viewer :: struct {
 	ctx:                features.Context, // the real renderer, for drawing
@@ -48,6 +58,11 @@ Viewer :: struct {
 	flash:              f32, // seconds left on the violation banner
 	depth:              int,
 	frame_arena:        virtual.Arena,
+	// The game's cursor sprite for the bot's pointer (with --cursor or
+	// --cycle-cursors); System draws the plain debug dot instead.
+	cursor:             features.Cursor_State,
+	cycle_seconds:      f32, // 0 = no automatic cycling
+	cycle_left:         f32,
 	// The state on screen: a copy of the bot's, laid out for the window. The bot
 	// plays (and checks) at a fixed viewport; resizing only changes the picture.
 	shown:              ^features.Gameplay_State,
@@ -70,6 +85,19 @@ Options :: struct {
 	depth:              int,
 	speed:              f32,
 	pause_on_violation: bool,
+	cursor:             core.Cursor_Style,
+	cycle_seconds:      f32,
+}
+
+// "rune_arrow" -> .Rune_Arrow
+parse_cursor_style :: proc(name: string) -> (core.Cursor_Style, bool) {
+	for style in core.Cursor_Style {
+		if strings.to_lower(fmt.tprint(style), context.temp_allocator) ==
+		   strings.to_lower(name, context.temp_allocator) {
+			return style, true
+		}
+	}
+	return .System, false
 }
 
 parse_options :: proc() -> (o: Options, ok: bool) {
@@ -87,6 +115,25 @@ parse_options :: proc() -> (o: Options, ok: bool) {
 			fmt.println(USAGE)
 			os.exit(0)
 		case "--only": o.only = true
+		case "--cursor":
+			style, style_ok := parse_cursor_style(value)
+			if !style_ok {
+				fmt.eprintln("--cursor takes a cursor name (see --help)")
+				return
+			}
+			o.cursor = style
+			i += 1
+		case "--cycle-cursors":
+			o.cycle_seconds = CYCLE_SECONDS_DEFAULT
+			if x, x_ok := strconv.parse_f32(value); x_ok {
+				if x <= 0 {
+					fmt.eprintln("--cycle-cursors takes a positive number of seconds")
+					return
+				}
+				o.cycle_seconds = x
+				i += 1
+			}
+			if o.cursor == .System { o.cursor = core.Cursor_Style(1) } 	// start on a sprite
 		case "--no-pause": o.pause_on_violation = false
 		case "--puzzle":
 			n, n_ok := strconv.parse_int(value)
@@ -151,6 +198,7 @@ viewer_frame :: proc(data: rawptr, s: ^features.Gameplay_State, status: ^bot.Wat
 			status.stop = .Next_Puzzle
 			return
 		}
+		if rl.IsKeyPressed(.F2) { viewer_cycle_cursor(v) }
 		if v.paused && rl.IsKeyPressed(.PERIOD) { v.step = true }
 		if !v.paused && v.debt < 1 { return }
 
@@ -163,6 +211,11 @@ viewer_frame :: proc(data: rawptr, s: ^features.Gameplay_State, status: ^bot.Wat
 		if !v.paused {
 			v.debt -= 1
 			v.flash = max(v.flash - 1.0 / 60, 0)
+			features.tick_cursor(&v.cursor, 1.0 / 60)
+			if v.cycle_seconds > 0 {
+				v.cycle_left -= 1.0 / 60
+				if v.cycle_left <= 0 { viewer_cycle_cursor(v) }
+			}
 		}
 	}
 }
@@ -181,9 +234,14 @@ viewer_render :: proc(v: ^Viewer, s: ^features.Gameplay_State, status: ^bot.Watc
 	r.begin_frame()
 	r.clear({24, 28, 36, 255})
 	features.draw_gameplay(v.shown, v.ctx)
-	viewer_draw_cursor(v, s, status)
 	viewer_draw_overlay(v, status)
+	viewer_draw_cursor(v, s, status)
 	r.end_frame()
+}
+
+viewer_cycle_cursor :: proc(v: ^Viewer) {
+	features.cycle_cursor(&v.cursor, &v.ctx)
+	v.cycle_left = v.cycle_seconds
 }
 
 // The bot's cursor is in its own viewport's pixels; map it through design units
@@ -192,6 +250,11 @@ viewer_draw_cursor :: proc(v: ^Viewer, s: ^features.Gameplay_State, status: ^bot
 	design := status.pointer / max(s.viewport.scale, 0.001)
 	design.x += v.shown.origin_x - s.origin_x
 	p := rl.Vector2(design * v.ctx.viewport.scale)
+	if features.is_custom_cursor(&v.cursor, &v.ctx) || v.cursor.label_time > 0 {
+		features.track_cursor(&v.cursor, {position = shared.Vec2(p), down = status.pointer_down})
+		features.draw_cursor(&v.cursor, &v.ctx)
+		if features.is_custom_cursor(&v.cursor, &v.ctx) { return }
+	}
 	if status.pointer_down {
 		rl.DrawCircleV(p, 14, {255, 196, 64, 90})
 	}
@@ -339,11 +402,16 @@ main :: proc() {
 	v.shown = new(features.Gameplay_State)
 	defer free(v.shown)
 	v.ctx = {
-		viewport     = shared.viewport_of(WINDOW_W, WINDOW_H),
-		renderer     = platform.raylib_renderer(&g_textures, &g_fonts),
+		viewport = shared.viewport_of(WINDOW_W, WINDOW_H),
+		renderer = platform.raylib_renderer(&g_textures, &g_fonts),
 		load_texture = viewer_load_texture,
-		load_font    = viewer_load_font,
+		load_font = viewer_load_font,
+		// The bot's pointer is drawn, never the OS cursor: nothing to hide.
+		show_system_cursor = proc(_: bool) {  },
 	}
+	v.cursor = features.init_cursor(&v.ctx, options.cursor)
+	v.cycle_seconds = options.cycle_seconds
+	v.cycle_left = options.cycle_seconds
 
 	// The bot checks with its capture renderer, but measures text like the
 	// screen does, so what it checks is what is shown.
