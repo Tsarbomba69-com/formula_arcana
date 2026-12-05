@@ -103,3 +103,57 @@ Equivalence_Check :: struct {
 	// alphabetically, false before true, the last letter changing fastest.
 	counterexample: Var_Set,
 }
+
+// ---- Rewrite moves -----------------------------------------------------------
+//
+// Every law is an equivalence written once as "left ≡ right" (see the Rule
+// comments below). A move applies one law at one subformula, Forward (left → right)
+// or Backward (right → left). Each law keeps the formula's meaning, so no move
+// can break a proof; the puzzle is choosing which ones reach the goal.
+
+MAX_MOVES :: 12 // moves offered at one subformula (8 is the most any shape gets)
+
+Rule :: enum {
+	Double_Negation, // ¬¬a ≡ a
+	De_Morgan, // ¬(a ∧ b) ≡ ¬a ∨ ¬b      ¬(a ∨ b) ≡ ¬a ∧ ¬b
+	Implication, // a → b ≡ ¬a ∨ b
+	Contraposition, // a → b ≡ ¬b → ¬a
+	Biconditional, // a ↔ b ≡ (a → b) ∧ (b → a)
+	Commutation, // a ∧ b ≡ b ∧ a      a ∨ b ≡ b ∨ a      a ↔ b ≡ b ↔ a
+	Association, // (a ∧ b) ∧ c ≡ a ∧ (b ∧ c)      (a ∨ b) ∨ c ≡ a ∨ (b ∨ c)
+	Distribution, // a ∧ (b ∨ c) ≡ a ∧ b ∨ a ∧ c      a ∨ b ∧ c ≡ (a ∨ b) ∧ (a ∨ c)
+}
+
+Direction :: enum {
+	Forward, // the law's left side becomes its right side
+	Backward, // the right side becomes the left side
+}
+
+Move :: struct {
+	rule:      Rule,
+	direction: Direction,
+	at:        Formula_Id, // the subformula the law rewrites
+}
+
+Move_List :: struct {
+	items: [MAX_MOVES]Move,
+	count: int,
+}
+
+Move_Error :: enum {
+	None,
+	Not_Applicable, // the subformula doesn't have the law's shape, or `at` is not a node
+	Too_Many_Nodes, // the result would not fit in MAX_NODES
+}
+
+Move_Result :: struct {
+	formula: Formula, // identical to the input whenever error != .None
+	at:      Formula_Id, // where the rewritten subformula sits in `formula`
+	error:   Move_Error,
+}
+
+// What the UI shows for a move. Static strings, safe to keep.
+Move_View :: struct {
+	name: string, // "De Morgan's law"
+	law:  string, // the case that applies, as written: "¬(a ∨ b) ≡ ¬a ∧ ¬b"
+}

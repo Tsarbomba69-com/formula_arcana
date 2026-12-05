@@ -31,7 +31,8 @@ validate_puzzle :: proc(start, goal: Formula) -> Puzzle_Error {
 	return .None
 }
 
-@(private = "file")
+// Shared with moves.odin: laws whose shape repeats an operand compare with it.
+@(private = "package")
 same_node :: proc(a: ^Formula, ai: Formula_Id, b: ^Formula, bi: Formula_Id, depth: int) -> bool {
 	if !has_node(a, ai) || !has_node(b, bi) || depth > MAX_NODES { return false }
 	switch x in a.nodes[ai] {

@@ -7,18 +7,19 @@ import "core:testing"
 //   Rule: for ANY formula, the printed text parses back to the same tree and
 //         reprints identically. Checked on random trees that mix every
 //         connective at every nesting position, where bracket bugs hide.
+//         The test stops at its first failure, so a bug reports once.
 // ============================================================================
 
 @(private = "file")
 TRIALS :: 500
 
 // A small deterministic xorshift generator, so a failure always reproduces.
-@(private = "file")
+@(private = "package")
 Rng :: struct {
 	state: u64,
 }
 
-@(private = "file")
+@(private = "package")
 next :: proc(r: ^Rng, n: int) -> int {
 	r.state ~= r.state << 13
 	r.state ~= r.state >> 7
@@ -26,7 +27,7 @@ next :: proc(r: ^Rng, n: int) -> int {
 	return int(r.state % u64(n))
 }
 
-@(private = "file")
+@(private = "package")
 push :: proc(f: ^Formula, n: Formula_Node) -> Formula_Id {
 	id := Formula_Id(f.count)
 	f.nodes[id] = n
@@ -36,7 +37,7 @@ push :: proc(f: ^Formula, n: Formula_Node) -> Formula_Id {
 
 // A random tree at most `depth` deep over p, q, r, s, ⊤ and ⊥. Up to depth 4
 // it holds at most 31 nodes, inside MAX_NODES.
-@(private = "file")
+@(private = "package")
 random_node :: proc(r: ^Rng, f: ^Formula, depth: int) -> Formula_Id {
 	pick := depth == 0 ? next(r, 2) : next(r, 7)
 	switch pick {
@@ -70,16 +71,26 @@ given_random_formulas_when_printed_and_parsed_back_then_the_tree_and_text_are_un
 		if !testing.expectf(t, err == .None, "trial %d: %q fails to parse: %v", trial, text, err) {
 			return
 		}
-		testing.expectf(
+		if !testing.expectf(
 			t,
 			same_formula(back, f),
 			"trial %d: %q parses to another tree",
 			trial,
 			text,
-		)
-		testing.expect_value(t, format_formula(back, again[:]), text)
+		) {
+			return
+		}
+		if !testing.expect_value(t, format_formula(back, again[:]), text) { return }
 		// And: it still means the same thing (a check independent of the tree
 		// comparison).
-		testing.expectf(t, check_equivalence(back, f).equivalent, "trial %d: %q", trial, text)
+		if !testing.expectf(
+			t,
+			check_equivalence(back, f).equivalent,
+			"trial %d: %q",
+			trial,
+			text,
+		) {
+			return
+		}
 	}
 }
