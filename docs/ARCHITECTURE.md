@@ -57,6 +57,7 @@ src/
 ├── core/                     # UI foundations, navigation, events, config/progress
 ├── features/                 # Screen flow and game-facing feature code
 ├── algebra/                  # Equation engine (no UI, no host dependencies)
+├── logic/                    # Propositional-logic engine for LOGIC (not yet used by the game)
 ├── hot_reload/               # ABI, loader, and development source watcher
 ├── platform/                 # Raylib window, renderer, texture/font managers
 └── shared/                   # Backend-neutral contracts and value types
