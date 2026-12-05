@@ -1,5 +1,29 @@
 # Setup
 
+## Quick Start (Recommended)
+
+One script checks your system, installs whatever is missing and runs the test suite. Re-running it is safe: anything already installed is left alone.
+
+* **Linux** (apt, dnf or pacman):
+
+  ```bash
+  ./scripts/setup.sh            # --check to only report, --help for options
+  ```
+
+  Installs clang and the OpenGL/X11 headers (with `sudo`, after asking), then the latest Odin release and odinfmt/OLS under `~/.local`.
+
+* **Windows** (PowerShell, from the repository root):
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # -Check to only report
+  ```
+
+  Installs Git for Windows and the Visual Studio C++ Build Tools with `winget`, then the latest Odin release and odinfmt/OLS under `%LOCALAPPDATA%\Programs`. Run `./build.sh` from Git Bash afterwards.
+
+CI always builds with the **latest** Odin release, and newer compilers add checks that older ones let through. The scripts warn you when your local `odin` is older than CI's.
+
+The rest of this page is the manual route, if you'd rather install things yourself.
+
 ## 1. System Prerequisites
 
 Official compiler requirements depend on your operating system:
