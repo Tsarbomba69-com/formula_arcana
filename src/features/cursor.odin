@@ -121,6 +121,12 @@ cycle_cursor :: proc(c: ^Cursor_State, ctx: ^Context) {
 	sync_system_cursor(c, ctx)
 }
 
+// Switches to a given style (from Settings), without the F2 name banner.
+set_cursor_style :: proc(c: ^Cursor_State, ctx: ^Context, style: core.Cursor_Style) {
+	c.style = style
+	sync_system_cursor(c, ctx)
+}
+
 track_cursor :: proc(c: ^Cursor_State, mouse: shared.Mouse_Input) {
 	c.position = mouse.position
 	c.off_screen = mouse.off_screen

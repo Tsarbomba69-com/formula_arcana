@@ -259,14 +259,12 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 			}
 			features.track_cursor(&state.cursor, mouse)
 			core_events := []core.Event{mouse}
-			if navigation := features.update_screen(&state.screen, core_events);
-			   navigation != nil {
-				state.screen = features.enter(navigation, &state.ctx)
-			}
+			dispatch(state, core_events)
 		case hot_reload.EVENT_KEY_INPUT:
 			if event.key == hot_reload.KEY_NEXT_CURSOR {
 				features.cycle_cursor(&state.cursor, &state.ctx)
 				state.ctx.config.cursor = state.cursor.style
+				features.settings_set_cursor(&state.screen, state.cursor.style)
 				continue
 			}
 			key: shared.Nav_Key
@@ -282,19 +280,27 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 			case: continue // a key this module doesn't know
 			}
 			core_events := []core.Event{shared.Key_Input{key}}
-			if navigation := features.update_screen(&state.screen, core_events);
-			   navigation != nil {
-				state.screen = features.enter(navigation, &state.ctx)
-			}
+			dispatch(state, core_events)
 		case hot_reload.EVENT_TICK_INPUT:
 			features.tick_cursor(&state.cursor, event.dt)
 			core_events := []core.Event{shared.Tick_Input{event.dt}}
-			if navigation := features.update_screen(&state.screen, core_events);
-			   navigation != nil {
-				state.screen = features.enter(navigation, &state.ctx)
-			}
+			dispatch(state, core_events)
 		}
 
+	}
+}
+
+// Hands the events to the active screen, applies a cursor picked in Settings,
+// then follows any navigation the screen asked for.
+@(private)
+dispatch :: proc(state: ^Game_State, events: []core.Event) {
+	navigation := features.update_screen(&state.screen, events)
+	if style, ok := features.settings_cursor(&state.screen); ok && style != state.cursor.style {
+		features.set_cursor_style(&state.cursor, &state.ctx, style)
+		state.ctx.config.cursor = style
+	}
+	if navigation != nil {
+		state.screen = features.enter(navigation, &state.ctx)
 	}
 }
 

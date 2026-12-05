@@ -7,7 +7,7 @@
 
 Formula Arcana is an Odin game application using Raylib for its window and drawing backend. A stable host process owns the window, platform services, renderer, event polling, and frame loop. Game logic is loaded from a dynamically linked module and can be replaced during development without restarting the host.
 
-The current codebase contains an interactive main menu, a puzzle-selection flow, and a playable equation-transformation screen backed by a standalone algebra engine. Archives and Settings are placeholders. The algebra package still contains explicit stubs for player-chosen transformations; see [Current implementation status](#current-implementation-status).
+The current codebase contains an interactive main menu, a puzzle-selection flow, and a playable equation-transformation screen backed by a standalone algebra engine. Archives is a placeholder; Settings currently offers only the cursor choice. The algebra package still contains explicit stubs for player-chosen transformations; see [Current implementation status](#current-implementation-status).
 
 ## Quick orientation
 
@@ -74,7 +74,7 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 ### Features: `src/features/`
 
-`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen. Settings and Archives are placeholder screens in `screens.odin`.
+`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen; `settings.odin` implements the settings screen (currently the cursor picker). Archives is a placeholder screen in `screens.odin`.
 
 The gameplay screen is split by concern:
 
@@ -124,7 +124,7 @@ Shared defines backend-neutral values and contracts used across package boundari
 
 ### Cursor
 
-The game draws its own pointer (`src/features/cursor.odin`): a sprite from `assets/cursors/`, drawn by the module after the active screen, while the host hides the OS cursor through the optional `set_cursor_visible` ABI callback. Each style is one `CURSORS` entry (image path, hotspot as a fraction of the image, drawn size in design units) keyed by `core.Cursor_Style`. **F2** cycles the styles in-game and briefly shows the style's name. The cursor falls back to the OS cursor when a sprite fails to load, when the style is `System`, or when the host predates the callback. `scripts/make_cursors.py` regenerates the prototype sprites; hand-made PNGs can replace them directly.
+The game draws its own pointer (`src/features/cursor.odin`): a sprite from `assets/cursors/`, drawn by the module after the active screen, while the host hides the OS cursor through the optional `set_cursor_visible` ABI callback. Each style is one `CURSORS` entry (image path, hotspot as a fraction of the image, drawn size in design units) keyed by `core.Cursor_Style`. The default is the quill. The Settings screen picks a style from a button per style, each showing its sprite; the choice applies at once, because the module reads `Settings_State.cursor` after every update (`dispatch` in `module.odin`). **F2** cycles the styles anywhere in-game and briefly shows the style's name, and on the Settings screen the picker follows it. The cursor falls back to the OS cursor when a sprite fails to load, when the style is `System`, or when the host predates the callback. `scripts/make_cursors.py` regenerates the prototype sprites; hand-made PNGs can replace them directly.
 
 ### Assets and build
 
@@ -267,7 +267,7 @@ The loader's rollback guarantee concerns which module remains active. It does no
 ### Partial or placeholder
 
 - Level Select is implemented as a puzzle-selection screen, but should not be read as a complete campaign/progression system.
-- Settings and Archives render placeholders and return to the menu; persisted settings/progress behavior is not wired through these screens.
+- Archives renders a placeholder and returns to the menu. Settings offers only the cursor style, and the choice is not saved to disk: it lasts for the session and survives hot reload through the module snapshot. Audio and graphics settings are not wired through the screen.
 - Player-chosen transformations (`apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` in `src/algebra/rewrite.odin`) are still `unimplemented()` stubs; their tests are commented out. Gameplay currently only offers moves from the recommender plus contextual balance/commute moves.
 - Snapshot persistence currently covers only the screen category, not full screen state or game progress.
 - Texture/font manager lifetime is host-wide, and the current ABI has no module-facing resource-release callback.

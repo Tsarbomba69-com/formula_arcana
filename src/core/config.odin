@@ -42,6 +42,6 @@ default_config :: proc() -> Config {
 	return {
 		audio = {master_volume = 0.8, music_volume = 0.5, sfx_volume = 1.0},
 		graphics = {fullscreen = false, resolution = {1280, 720}, vsync = true},
-		cursor = .Crystal,
+		cursor = .Quill,
 	}
 }

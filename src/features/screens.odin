@@ -37,6 +37,14 @@ Settings_State :: struct {
 	pending_audio:    core.Audio_Settings, // copied from the REAL config on entry
 	pending_graphics: core.Graphics_Settings,
 	is_dirty:         bool,
+	// The cursor applies at once: the module reads this after every update.
+	cursor:           core.Cursor_Style,
+	viewport:         shared.Viewport,
+	tree:             core.UI_Tree,
+	ix:               core.Interaction,
+	cursor_nodes:     [core.Cursor_Style]int,
+	previews:         [core.Cursor_Style]shared.Texture_Id,
+	font:             shared.Font_Id,
 }
 
 Archives_State :: struct {}
@@ -63,12 +71,7 @@ enter :: proc(nav: core.Navigation, ctx: ^Context) -> Screen_State {
 		}
 		return nil
 	case core.Go_Archives: return Archives_State{}
-	case core.Go_Settings:
-		return Settings_State {
-				active_tab = n.tab,
-				pending_audio = ctx.config.audio,
-				pending_graphics = ctx.config.graphics,
-			}
+	case core.Go_Settings: return init_settings(ctx, n.tab)
 	case nil: return nil
 	}
 	return nil
@@ -79,7 +82,7 @@ update_screen :: proc(s: ^Screen_State, events: []core.Event) -> core.Navigation
 	case Menu_State: return update_menu(&v, events)
 	case Level_Select_State: return update_puzzle_select(&v, events)
 	case Gameplay_State: return update_gameplay(&v, events)
-	case Settings_State: return back_to_menu(events)
+	case Settings_State: return update_settings(&v, events)
 	case Archives_State: return back_to_menu(events)
 	case nil: return nil
 	}
@@ -91,6 +94,7 @@ resize_screen :: proc(s: ^Screen_State, ctx: ^Context) {
 	case Menu_State: layout_menu(&v, ctx)
 	case Level_Select_State: layout_puzzle_select(&v, ctx)
 	case Gameplay_State: layout_gameplay(&v, ctx)
+	case Settings_State: layout_settings(&v, ctx)
 	}
 }
 
@@ -98,7 +102,7 @@ draw_screen :: proc(s: ^Screen_State, ctx: Context) {
 	switch &v in s^ {
 	case Menu_State: draw_menu(&v, ctx.renderer)
 	case Level_Select_State: draw_puzzle_select(&v, ctx)
-	case Settings_State: draw_placeholder(ctx, "SETTINGS")
+	case Settings_State: draw_settings(&v, ctx)
 	case Archives_State: draw_placeholder(ctx, "ARCHIVES")
 	case Gameplay_State: draw_gameplay(&v, ctx)
 	case nil:
