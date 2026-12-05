@@ -14,7 +14,7 @@ import "core:testing"
 given_each_logic_puzzle_when_parsed_then_start_and_goal_read_exactly_as_written :: proc(
 	t: ^testing.T,
 ) {
-	for puzzle in LOGIC_PUZZLES {
+	for puzzle in puzzles_in(.Logic) {
 		start, goal, ok := parse_logic_puzzle(puzzle)
 		if !testing.expectf(t, ok, "%s: start and goal parse", puzzle.title) { continue }
 		// What the player sees is the canonical text, so the catalog stores it.
@@ -28,7 +28,7 @@ given_each_logic_puzzle_when_parsed_then_start_and_goal_read_exactly_as_written 
 given_each_logic_puzzle_when_validated_then_its_goal_means_the_same_as_its_start :: proc(
 	t: ^testing.T,
 ) {
-	for puzzle in LOGIC_PUZZLES {
+	for puzzle in puzzles_in(.Logic) {
 		start, goal, ok := parse_logic_puzzle(puzzle)
 		if !testing.expectf(t, ok, "%s parses", puzzle.title) { continue }
 		testing.expectf(
@@ -45,7 +45,7 @@ given_each_logic_puzzle_when_validated_then_its_goal_means_the_same_as_its_start
 given_each_logic_puzzle_when_solved_then_the_goal_is_reached_in_exactly_its_par :: proc(
 	t: ^testing.T,
 ) {
-	for puzzle in LOGIC_PUZZLES {
+	for puzzle in puzzles_in(.Logic) {
 		start, goal, ok := parse_logic_puzzle(puzzle)
 		if !testing.expectf(t, ok, "%s parses", puzzle.title) { continue }
 		s := logic.solve(start, goal, LOGIC_MAX_MOVES)
@@ -77,11 +77,13 @@ given_each_logic_puzzle_when_solved_then_the_goal_is_reached_in_exactly_its_par 
 given_the_logic_catalog_when_checked_then_entries_are_complete_and_ordered_by_difficulty :: proc(
 	t: ^testing.T,
 ) {
-	testing.expect(t, len(LOGIC_PUZZLES) > 0, "the catalog is not empty")
+	catalog := puzzles_in(.Logic)
+	testing.expect(t, len(catalog) > 0, "the catalog is not empty")
 	previous_rating := 1
-	for puzzle, i in LOGIC_PUZZLES {
+	for puzzle, i in catalog {
 		testing.expectf(t, puzzle.title != "", "puzzle %d has a title", i)
 		testing.expectf(t, puzzle.brief != "", "%s has a brief", puzzle.title)
+		testing.expectf(t, puzzle.category == .Logic, "%s is a LOGIC puzzle", puzzle.title)
 		testing.expectf(t, puzzle.par >= 1, "%s: par is at least one move", puzzle.title)
 		testing.expectf(
 			t,
@@ -97,7 +99,7 @@ given_the_logic_catalog_when_checked_then_entries_are_complete_and_ordered_by_di
 			puzzle.rating,
 		)
 		previous_rating = puzzle.rating
-		for other in LOGIC_PUZZLES[i + 1:] {
+		for other in catalog[i + 1:] {
 			testing.expectf(t, other.title != puzzle.title, "%s: titles are unique", puzzle.title)
 		}
 	}
@@ -105,7 +107,7 @@ given_the_logic_catalog_when_checked_then_entries_are_complete_and_ordered_by_di
 
 @(test)
 given_a_puzzle_that_does_not_parse_when_parsed_then_it_is_refused :: proc(t: ^testing.T) {
-	bad := Logic_Puzzle {
+	bad := Puzzle {
 		title = "BROKEN",
 		start = "p ∧",
 		goal  = "p",
@@ -116,6 +118,6 @@ given_a_puzzle_that_does_not_parse_when_parsed_then_it_is_refused :: proc(t: ^te
 	_, _, ok = parse_logic_puzzle(bad)
 	testing.expect(t, !ok, "a goal that does not parse is refused")
 	// Control: a well-formed one parses.
-	_, _, ok = parse_logic_puzzle(LOGIC_PUZZLES[0])
+	_, _, ok = parse_logic_puzzle(puzzles_in(.Logic)[0])
 	testing.expect(t, ok, "a shipped puzzle parses")
 }

@@ -332,6 +332,9 @@ game_snapshot :: proc "c" (
 	case features.Archives_State: words[1] = 2
 	case features.Settings_State: words[1] = 3
 	case features.Gameplay_State: words[1] = 4
+	// The snapshot keeps no puzzle index, and puzzle 0 is not a LOGIC puzzle:
+	// a reload goes back to puzzle selection.
+	case features.Logic_Gameplay_State: words[1] = 1
 	case: words[1] = 0
 	}
 	words[2] = u32(state.cursor.style)

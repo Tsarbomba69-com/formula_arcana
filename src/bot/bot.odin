@@ -806,10 +806,19 @@ play_puzzle :: proc(
 	}
 }
 
+// Whether the bot plays `puzzle`. It drives the Transformation screen, so it
+// skips puzzles whose goal is authored (LOGIC, on its own screen); play_catalog
+// and the headed bot pass over them.
+bot_plays :: proc(puzzle: features.Puzzle) -> bool {
+	return !features.goal_is_authored(puzzle.category)
+}
+
 // Plays every puzzle in the catalog.
 play_catalog :: proc() -> (report: Report) {
 	report.violations.allocator = context.temp_allocator
-	for i in 0 ..< len(features.PUZZLES) { play_puzzle(&report, i) }
+	for puzzle, i in features.PUZZLES {
+		if bot_plays(puzzle) { play_puzzle(&report, i) }
+	}
 	return
 }
 
@@ -832,6 +841,7 @@ play_catalog_watched :: proc(
 	last := only_first ? first : len(features.PUZZLES) - 1
 	for i in first ..= last {
 		if watcher.status.stop == .Quit { break }
+		if !bot_plays(features.PUZZLES[i]) { continue }
 		watcher.status.stop = .None
 		watcher.status.puzzle = i
 		play_puzzle(&report, i, depth, ctx)

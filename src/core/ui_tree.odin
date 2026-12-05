@@ -4,7 +4,7 @@ import "../shared"
 // Generic widget tree + layout. Knows NOTHING about screens or game messages:
 // a button just carries an `action` id, and the owning feature decides what it means.
 // The whole tree is value-typed: fixed array, children by index, copy-safe.
-UI_MAX_NODES :: 40
+UI_MAX_NODES :: 64 // the LOGIC screen: LOGIC_MAX_TILES tiles + logic.MAX_MOVES cards + 5 buttons
 UI_MAX_CHILDREN :: 8
 UI_MAX_LINES :: 4
 DEFAULT_LINE_HEIGHT_SCALE :: 1.0

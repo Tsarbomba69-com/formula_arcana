@@ -57,6 +57,7 @@ Screen_State :: union {
 	Settings_State,
 	Archives_State,
 	Gameplay_State,
+	Logic_Gameplay_State,
 }
 
 // ---- Transitions -----------------------------------------------------------
@@ -66,10 +67,13 @@ enter :: proc(nav: core.Navigation, ctx: ^Context) -> Screen_State {
 	case core.Go_Main_Menu: return init_menu(ctx)
 	case core.Go_Level_Select: return init_puzzle_select(ctx, n.difficulty)
 	case core.Go_Gameplay:
-		if n.puzzle_index >= 0 && n.puzzle_index < len(PUZZLES) {
-			return init_gameplay(ctx, PUZZLES[n.puzzle_index], run_info_for(ctx.progress))
+		if n.puzzle_index < 0 || n.puzzle_index >= len(PUZZLES) { return nil }
+		puzzle := PUZZLES[n.puzzle_index]
+		// A puzzle with an authored goal (LOGIC) plays on its own screen.
+		if goal_is_authored(puzzle.category) {
+			return init_logic_gameplay(ctx, puzzle, run_info_for(ctx.progress))
 		}
-		return nil
+		return init_gameplay(ctx, puzzle, run_info_for(ctx.progress))
 	case core.Go_Archives: return Archives_State{}
 	case core.Go_Settings: return init_settings(ctx, n.tab)
 	case nil: return nil
@@ -82,6 +86,7 @@ update_screen :: proc(s: ^Screen_State, events: []core.Event) -> core.Navigation
 	case Menu_State: return update_menu(&v, events)
 	case Level_Select_State: return update_puzzle_select(&v, events)
 	case Gameplay_State: return update_gameplay(&v, events)
+	case Logic_Gameplay_State: return update_logic_gameplay(&v, events)
 	case Settings_State: return update_settings(&v, events)
 	case Archives_State: return back_to_menu(events)
 	case nil: return nil
@@ -94,6 +99,7 @@ resize_screen :: proc(s: ^Screen_State, ctx: ^Context) {
 	case Menu_State: layout_menu(&v, ctx)
 	case Level_Select_State: layout_puzzle_select(&v, ctx)
 	case Gameplay_State: layout_gameplay(&v, ctx)
+	case Logic_Gameplay_State: layout_logic_gameplay(&v, ctx)
 	case Settings_State: layout_settings(&v, ctx)
 	}
 }
@@ -105,6 +111,7 @@ draw_screen :: proc(s: ^Screen_State, ctx: Context) {
 	case Settings_State: draw_settings(&v, ctx)
 	case Archives_State: draw_placeholder(ctx, "ARCHIVES")
 	case Gameplay_State: draw_gameplay(&v, ctx)
+	case Logic_Gameplay_State: draw_logic_gameplay(&v, ctx)
 	case nil:
 	}
 }

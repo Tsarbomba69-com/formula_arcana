@@ -17,10 +17,12 @@ Category :: enum {
 Goal_Form :: enum {
 	Equation, // "3(x − 4) + 8 = 2x + 17" → "x = 21"
 	Expression, // "2 + 3 × 4" → "14"
+	Formula, // "¬(p ∧ q)" → an authored goal, "¬p ∨ ¬q" (LOGIC; played by Logic_Workspace)
 }
 
 // A category's own completion rules and goal-panel copy. Every puzzle in the
-// category shares them; the goal itself is inferred by the engine.
+// category shares them. The goal is inferred by the engine, except for the
+// .Formula form, whose puzzles author theirs (goal_is_authored).
 Category_Info :: struct {
 	name:            string, // tab label: "ALGEBRA"
 	goal_form:       Goal_Form,
@@ -46,10 +48,10 @@ CATEGORIES := [Category]Category_Info {
 	},
 	.Logic = {
 		name = "LOGIC",
-		goal_form = .Equation,
-		objective = "COMING SOON",
-		rule = "Boolean identities are not in the codex yet.",
-		completion_rule = "",
+		goal_form = .Formula,
+		objective = "REWRITE TO THE GOAL",
+		rule = "Only laws of logic. The meaning never changes.",
+		completion_rule = "The formula reads exactly as the goal.",
 	},
 	.Physics = {
 		name = "PHYSICS",
@@ -82,11 +84,14 @@ move_category :: proc(kind: Move_Kind) -> Category {
 }
 
 // One puzzle: its category, where the formula starts, and its flavour text.
-// The goal is never authored: the engine infers it from `start` (puzzle_goal).
+// ALGEBRA and ARITHMETIC infer the goal from `start` (puzzle_goal); LOGIC
+// writes it down, with the par a shortest solution takes.
 Puzzle :: struct {
 	title:    string,
 	category: Category,
 	start:    string, // "3(x − 4) + 8 = 2x + 17"   (inferred goal: "x = 21")
+	goal:     string, // authored goal, canonical ("¬p ∨ ¬q"); "" when inferred
+	par:      int, // moves in a shortest solution when the goal is authored; 0 otherwise
 	rating:   int,
 	brief:    string, // "Preserve equivalence. …"
 }
@@ -176,12 +181,80 @@ PUZZLES := [?]Puzzle {
 		rating = 3,
 		brief = "A product with a fraction is still a product.",
 	},
+	// ---- LOGIC ----
+	// In teaching order, rating never dropping. Pars come from the solver, and
+	// were cross-checked with an independent model of the laws.
+	{
+		category = .Logic,
+		title    = "THE MIRROR OF NEGATION",
+		start    = "¬(p ∧ q)",
+		goal     = "¬p ∨ ¬q",
+		par      = 1, // De Morgan
+		rating   = 1,
+		brief    = "A negation passes through brackets, and turns ∧ into ∨.",
+	},
+	{
+		category = .Logic,
+		title    = "IF, THEN, OR",
+		start    = "p → q",
+		goal     = "¬p ∨ q",
+		par      = 1, // implication
+		rating   = 1,
+		brief    = "An implication only fails when its premise holds and its conclusion does not.",
+	},
+	{
+		category = .Logic,
+		title    = "THE EXCLUDED MIDDLE",
+		start    = "q ∧ (p ∨ ¬p)",
+		goal     = "q",
+		par      = 2, // complement, identity
+		rating   = 1,
+		brief    = "Something is either true or not. What is always true adds nothing.",
+	},
+	{
+		category = .Logic,
+		title    = "THE BROKEN PROMISE",
+		start    = "¬(p → q)",
+		goal     = "p ∧ ¬q",
+		par      = 3, // implication, De Morgan, double negation
+		rating   = 2,
+		brief    = "When does a promise break? The premise came true, and the conclusion did not.",
+	},
+	{
+		category = .Logic,
+		title    = "TWO-WAY STREET",
+		start    = "p ↔ q",
+		goal     = "(¬p ∨ q) ∧ (¬q ∨ p)",
+		par      = 3, // biconditional, implication twice
+		rating   = 2,
+		brief    = "An equivalence is an implication in each direction.",
+	},
+	{
+		category = .Logic,
+		title    = "ABSORPTION",
+		start    = "p ∧ ¬(¬p ∧ q)",
+		goal     = "p",
+		par      = 3, // De Morgan, double negation, absorption
+		rating   = 3,
+		brief    = "Push the negation inward, and see what p swallows.",
+	},
+	{
+		category = .Logic,
+		title    = "DISJUNCTIVE SYLLOGISM",
+		start    = "(p ∨ q) ∧ ¬p",
+		goal     = "¬p ∧ q",
+		par      = 6, // commute, distribute, commute twice, complement, identity
+		rating   = 3,
+		brief    = "Either p or q, and not p. Then what is left?",
+	},
 }
 
 FIRST_PUZZLE: Puzzle = PUZZLES[0]
 
-// Parses a start formula in the given form (equation or expression).
+// Parses a start formula in the given form (equation or expression). A
+// .Formula start is boolean logic, not algebra: always .Unexpected_Character.
 parse_start :: proc(text: string, form: Goal_Form) -> (Equation, Parse_Error) {
+	if form == .Formula { return {}, .Unexpected_Character }
 	if form == .Expression { return parse_expression(text) }
 	return parse_equation(text)
 }
@@ -191,9 +264,11 @@ parse_puzzle_start :: proc(puzzle: Puzzle) -> (Equation, Parse_Error) {
 	return parse_start(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 }
 
-// Text of the puzzle's goal as inferred by the engine ("x = −30", "14"). ""
-// when the start does not parse or has no single solution. Aliases `buf`.
+// Text of the puzzle's goal: as authored for a .Formula puzzle ("¬p ∨ ¬q"),
+// otherwise as inferred by the engine ("x = −30", "14"). "" when the start
+// does not parse or has no single solution. May alias `buf`.
 puzzle_goal :: proc(puzzle: Puzzle, buf: []u8) -> string {
+	if goal_is_authored(puzzle.category) { return puzzle.goal }
 	start, err := parse_puzzle_start(puzzle)
 	if err != .None { return "" }
 	target, ok := infer_target(start)
@@ -201,7 +276,36 @@ puzzle_goal :: proc(puzzle: Puzzle, buf: []u8) -> string {
 	return format_equation(target, buf)
 }
 
-// True when the category has at least one puzzle (LOGIC and PHYSICS do not yet).
+// Whether the category's puzzles author their goal and par (the .Formula
+// form) instead of having the engine infer it.
+goal_is_authored :: proc(category: Category) -> bool {
+	return CATEGORIES[category].goal_form == .Formula
+}
+
+// The category's puzzles: a contiguous run of PUZZLES (the catalog is grouped
+// in tab order), so `&puzzles_in(c)[0] - &PUZZLES[0]` is a Go_Gameplay index.
+// Empty when the category has none.
+puzzles_in :: proc(category: Category) -> []Puzzle {
+	first, last := -1, -1
+	for puzzle, i in PUZZLES {
+		if puzzle.category != category { continue }
+		if first < 0 { first = i }
+		last = i
+	}
+	if first < 0 { return nil }
+	return PUZZLES[first:last + 1]
+}
+
+// Index into PUZZLES of `puzzle`, a slice element of puzzles_in; -1 when it
+// is not part of PUZZLES.
+puzzle_index :: proc(puzzle: ^Puzzle) -> int {
+	for &p, i in PUZZLES {
+		if &p == puzzle { return i }
+	}
+	return -1
+}
+
+// True when the category has at least one puzzle (PHYSICS does not yet).
 category_has_puzzles :: proc(category: Category) -> bool {
 	_, ok := first_puzzle_in(category)
 	return ok

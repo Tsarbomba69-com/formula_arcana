@@ -141,6 +141,14 @@ parse_options :: proc() -> (o: Options, ok: bool) {
 				fmt.eprintfln("--puzzle takes 1 … %d", len(features.PUZZLES))
 				return
 			}
+			if !bot.bot_plays(features.PUZZLES[n - 1]) {
+				fmt.eprintfln(
+					"puzzle %d is %s: the bot plays the Transformation screen only",
+					n,
+					features.CATEGORIES[features.PUZZLES[n - 1].category].name,
+				)
+				return
+			}
 			o.first = n - 1
 			i += 1
 		case "--depth":

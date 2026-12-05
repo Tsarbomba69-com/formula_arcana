@@ -85,6 +85,10 @@ load_font_from_file :: proc(
 	append(&codepoints, '−') // U+2212 MINUS SIGN
 	append(&codepoints, '∈') // U+2208, equivalence note ("for every x ∈ ℝ")
 	append(&codepoints, 'ℝ') // U+211D
+	// LOGIC formulas and laws (¬ is in Latin-1); DejaVu Sans has them all.
+	for r in ([]rune{'∧', '∨', '↔', '≡', '⊤', '⊥'}) {
+		append(&codepoints, r)
+	}
 	append(&codepoints, '★') // U+2605
 	append(&codepoints, '☆') // U+2606
 

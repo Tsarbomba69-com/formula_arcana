@@ -40,8 +40,9 @@ write :: proc(w: ^Writer, s: string) {
 }
 
 // Binding strength: higher binds tighter. Letters, constants and ¬ bind
-// tightest of all, so they never need brackets as an operand.
-@(private = "file")
+// tightest of all, so they never need brackets as an operand. Shared with
+// tiles.odin, so tiles bracket exactly as the printed text does.
+@(private = "package")
 ATOM_STRENGTH :: 5
 
 @(private = "file")
@@ -55,10 +56,28 @@ strength :: proc(op: Connective) -> int {
 	return 0
 }
 
-@(private = "file")
-node_strength :: proc(f: ^Formula, id: Formula_Id) -> int {
-	if b, ok := f.nodes[id].(Bin); ok { return strength(b.op) }
-	return ATOM_STRENGTH
+// Whether the node at `id` needs brackets where `min_strength` is the weakest
+// binding the position can hold without them.
+@(private = "package")
+needs_brackets :: proc(f: ^Formula, id: Formula_Id, min_strength: int) -> bool {
+	s := ATOM_STRENGTH
+	if b, ok := f.nodes[id].(Bin); ok { s = strength(b.op) }
+	return s < min_strength
+}
+
+// The minimum strengths for a binary connective's operands. Same-strength
+// operands: the side the connective groups toward reads without brackets; the
+// other side needs them. ↔ groups neither way.
+@(private = "package")
+operand_minimums :: proc(op: Connective) -> (left_min, right_min: int) {
+	s := strength(op)
+	left_min, right_min = s, s
+	switch op {
+	case .And, .Or: right_min = s + 1
+	case .Implies: left_min = s + 1
+	case .Iff: left_min, right_min = s + 1, s + 1
+	}
+	return
 }
 
 @(private = "file")
@@ -76,7 +95,7 @@ write_node :: proc(w: ^Writer, f: ^Formula, id: Formula_Id, min_strength: int) {
 		w.broken = true
 		return
 	}
-	bracket := node_strength(f, id) < min_strength
+	bracket := needs_brackets(f, id, min_strength)
 	if bracket { write(w, "(") }
 	switch n in f.nodes[id] {
 	case Var:
@@ -87,15 +106,7 @@ write_node :: proc(w: ^Writer, f: ^Formula, id: Formula_Id, min_strength: int) {
 		write(w, "¬")
 		write_node(w, f, n.operand, ATOM_STRENGTH)
 	case Bin:
-		s := strength(n.op)
-		// Same-strength operands: the side the connective groups toward reads
-		// without brackets; the other side needs them. ↔ groups neither way.
-		left_min, right_min := s, s
-		switch n.op {
-		case .And, .Or: right_min = s + 1
-		case .Implies: left_min = s + 1
-		case .Iff: left_min, right_min = s + 1, s + 1
-		}
+		left_min, right_min := operand_minimums(n.op)
 		write_node(w, f, n.left, left_min)
 		write(w, SYMBOL[n.op])
 		write_node(w, f, n.right, right_min)

@@ -432,6 +432,7 @@ given_every_catalog_puzzle_when_played_by_selecting_terms_then_its_inferred_goal
 	t: ^testing.T,
 ) {
 	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue } 	// LOGIC: logic_workspace_test
 		w, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 		testing.expectf(t, err == .None, "%q: %v", puzzle.title, err)
 		if err != .None { continue }
@@ -500,12 +501,12 @@ given_every_category_when_its_copy_is_read_then_name_objective_and_rule_are_set 
 }
 
 @(test)
-given_the_catalog_when_categories_are_listed_then_algebra_and_arithmetic_have_puzzles :: proc(
+given_the_catalog_when_categories_are_listed_then_all_but_physics_have_puzzles :: proc(
 	t: ^testing.T,
 ) {
 	testing.expect(t, category_has_puzzles(.Algebra), "ALGEBRA has puzzles")
 	testing.expect(t, category_has_puzzles(.Arithmetic), "ARITHMETIC has puzzles")
-	testing.expect(t, !category_has_puzzles(.Logic), "LOGIC is coming soon")
+	testing.expect(t, category_has_puzzles(.Logic), "LOGIC has puzzles")
 	testing.expect(t, !category_has_puzzles(.Physics), "PHYSICS is coming soon")
 	// Grouped by category in tab order, so each category is one contiguous run.
 	for i in 1 ..< len(PUZZLES) {
@@ -529,6 +530,87 @@ given_every_catalog_puzzle_when_its_goal_is_read_then_the_engine_infers_one :: p
 	buf: [LABEL_CAP]u8
 	first, _ := first_puzzle_in(.Arithmetic)
 	testing.expect_value(t, puzzle_goal(PUZZLES[first], buf[:]), "14")
+}
+
+// ============================================================================
+// Feature: LOGIC puzzles join the catalog
+//   Rule: LOGIC puzzles are part of PUZZLES, after ARITHMETIC, with their goal
+//         and par written down; the other categories infer theirs.
+// ============================================================================
+
+@(test)
+given_a_logic_puzzle_when_its_goal_is_read_then_the_authored_goal_is_given :: proc(t: ^testing.T) {
+	buf: [LABEL_CAP]u8
+	mirror := Puzzle {
+		title    = "MIRROR",
+		category = .Logic,
+		start    = "¬(p ∧ q)",
+		goal     = "¬p ∨ ¬q",
+		par      = 1,
+	}
+	testing.expect_value(t, puzzle_goal(mirror, buf[:]), "¬p ∨ ¬q")
+	// Control: an inferred goal is still inferred.
+	testing.expect_value(t, puzzle_goal({category = .Arithmetic, start = "2 + 3"}, buf[:]), "5")
+}
+
+@(test)
+given_the_catalog_when_each_category_is_listed_then_it_is_one_run_of_puzzles :: proc(
+	t: ^testing.T,
+) {
+	total := 0
+	for category in Category {
+		run := puzzles_in(category)
+		total += len(run)
+		for &puzzle in run {
+			if !testing.expectf(
+				t,
+				puzzle_index(&puzzle) >= 0,
+				"%s (%v) is part of PUZZLES",
+				puzzle.title,
+				category,
+			) {
+				break
+			}
+			testing.expectf(t, puzzle.category == category, "%s is %v", puzzle.title, category)
+		}
+	}
+	testing.expect_value(t, total, len(PUZZLES)) // and no puzzle is left out
+	testing.expect(t, len(puzzles_in(.Logic)) > 0, "LOGIC has puzzles")
+	testing.expect_value(t, len(puzzles_in(.Physics)), 0)
+}
+
+@(test)
+given_each_catalog_puzzle_when_its_goal_is_checked_then_only_logic_authors_one :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) {
+			testing.expectf(
+				t,
+				puzzle.goal != "" && puzzle.par > 0,
+				"%s: goal and par",
+				puzzle.title,
+			)
+		} else {
+			testing.expectf(
+				t,
+				puzzle.goal == "" && puzzle.par == 0,
+				"%s: the goal is inferred",
+				puzzle.title,
+			)
+		}
+	}
+	testing.expect(t, goal_is_authored(.Logic), "LOGIC authors its goals")
+	testing.expect(t, !goal_is_authored(.Algebra), "ALGEBRA infers its goals")
+	testing.expect(t, !goal_is_authored(.Arithmetic), "ARITHMETIC infers its goals")
+}
+
+@(test)
+given_the_logic_category_when_its_copy_is_read_then_it_explains_how_to_win :: proc(t: ^testing.T) {
+	info := CATEGORIES[.Logic]
+	testing.expect(t, info.objective != "COMING SOON", "LOGIC is no longer coming soon")
+	testing.expect(t, info.completion_rule != "", "LOGIC has a completion rule")
+	testing.expect_value(t, info.goal_form, Goal_Form.Formula)
 }
 
 @(test)

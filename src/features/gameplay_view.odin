@@ -49,15 +49,44 @@ draw_gameplay :: proc(s: ^Gameplay_State, ctx: Context) {
 		scale = ctx.viewport.scale,
 		size  = ctx.viewport.size,
 	}
-	gp_draw_background(&v)
-	gp_draw_header(&v)
-	gp_draw_stats(&v)
+	frame := gp_frame_of(s)
+	gp_draw_background(&v, frame)
+	gp_draw_header(&v, frame)
+	gp_draw_stats(&v, frame)
 	gp_draw_title(&v)
 	gp_draw_moves_panel(&v)
 	gp_draw_formula_panel(&v)
 	gp_draw_goal_panel(&v)
 	gp_draw_history_panel(&v)
-	if s.paused { gp_draw_pause_veil(&v) }
+	if s.paused { gp_draw_pause_veil(&v, frame) }
+}
+
+// What the header, stats bar and pause veil show: shared by the
+// Transformation and LOGIC screens, which fill it from their own state.
+Gp_Frame :: struct {
+	origin_x:     f32,
+	design:       shared.Vec2,
+	run:          Run_Info,
+	fonts:        Gameplay_Fonts,
+	background:   shared.Texture_Id,
+	elapsed:      f32,
+	paused:       bool,
+	pause_rect:   shared.Rect,
+	pause_visual: core.Button_Visual,
+}
+
+gp_frame_of :: proc(s: ^Gameplay_State) -> Gp_Frame {
+	return {
+		origin_x = s.origin_x,
+		design = s.design,
+		run = s.run,
+		fonts = s.fonts,
+		background = s.background,
+		elapsed = s.elapsed,
+		paused = s.paused,
+		pause_rect = s.tree.nodes[s.pause_node].rect,
+		pause_visual = core.button_visual(s.ix, s.pause_node),
+	}
 }
 
 gp_text_width :: proc(
@@ -82,16 +111,16 @@ gp_tab_rects :: proc(ox: f32) -> (rects: [Category]shared.Rect) {
 	return
 }
 
-gp_draw_background :: proc(v: ^Gp_View) {
+gp_draw_background :: proc(v: ^Gp_View, f: Gp_Frame) {
 	full := shared.Rect{0, 0, v.size.x, v.size.y}
 	v.r.fill_rect(full, GP_BG)
-	if v.s.background != shared.INVALID_TEXTURE_ID {
-		v.r.draw_texture(v.s.background, full, {255, 255, 255, 38})
+	if f.background != shared.INVALID_TEXTURE_ID {
+		v.r.draw_texture(f.background, full, {255, 255, 255, 38})
 	}
 }
 
-gp_draw_header :: proc(v: ^Gp_View) {
-	s := v.s
+gp_draw_header :: proc(v: ^Gp_View, f: Gp_Frame) {
+	s := f
 	ox := s.origin_x
 	design_w := s.design.x
 	gp_fill(v, {0, 0, design_w, GP_HEADER_H}, GP_BAR)
@@ -104,8 +133,8 @@ gp_draw_header :: proc(v: ^Gp_View) {
 	gp_text(v, format_mode_tag(s.run, buf[:]), ox + 1392, 38, 14, GP_TEAL, s.fonts.mono, .End)
 }
 
-gp_draw_stats :: proc(v: ^Gp_View) {
-	s := v.s
+gp_draw_stats :: proc(v: ^Gp_View, f: Gp_Frame) {
+	s := f
 	ox := s.origin_x
 	gp_fill(v, {0, GP_HEADER_H, s.design.x, GP_STATS_BOTTOM - GP_HEADER_H}, GP_BAR)
 	gp_hline(v, 0, GP_STATS_BOTTOM - 1, s.design.x, GP_DIVIDER)
@@ -125,11 +154,10 @@ gp_draw_stats :: proc(v: ^Gp_View) {
 	gp_text(v, format_time(s.elapsed, buf[:]), ox + 1001, 132, 21, GP_AMBER, s.fonts.mono)
 
 	// Pause button: two bars; amber while paused.
-	node := s.pause_node
-	r := s.tree.nodes[node].rect
+	r := s.pause_rect
 	border := s.paused ? GP_AMBER : GP_AMBER_DIM
 	fill := shared.Color{10, 30, 40, 255}
-	#partial switch core.button_visual(s.ix, node) {
+	#partial switch s.pause_visual {
 	case .Hover, .Focused: fill = {16, 44, 56, 255}
 	case .Pressed: fill = {6, 20, 28, 255}
 	}
@@ -651,19 +679,19 @@ gp_draw_footer_button :: proc(v: ^Gp_View, node: int, label: string, enabled: bo
 
 // ---- Pause --------------------------------------------------------------------------
 
-gp_draw_pause_veil :: proc(v: ^Gp_View) {
-	s := v.s
+gp_draw_pause_veil :: proc(v: ^Gp_View, f: Gp_Frame) {
+	s := f
 	v.r.fill_rect({0, GP_STATS_BOTTOM * v.scale, v.size.x, v.size.y}, GP_VEIL)
 	p := gp_rect_formula(s.origin_x)
 	cx, cy := p.x + p.w / 2, p.y + p.h / 2
 	gp_text(v, "PAUSED", cx, cy - 8, 40, GP_TEXT, s.fonts.display, .Center)
 	gp_text(v, "Click the pause button to resume", cx, cy + 30, 15, GP_MUTED, s.fonts.ui, .Center)
 	// Keep the pause button itself readable and obviously clickable.
-	gp_draw_stats_pause_only(v)
+	gp_draw_stats_pause_only(v, f)
 }
 
-gp_draw_stats_pause_only :: proc(v: ^Gp_View) {
-	r := v.s.tree.nodes[v.s.pause_node].rect
+gp_draw_stats_pause_only :: proc(v: ^Gp_View, f: Gp_Frame) {
+	r := f.pause_rect
 	gp_box(v, r, {16, 44, 56, 255}, GP_AMBER, 1.5)
 	bar_h := r.h * 0.42
 	gp_fill(v, {r.x + r.w * 0.34, r.y + (r.h - bar_h) / 2, 4, bar_h}, GP_TEXT)

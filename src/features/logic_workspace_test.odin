@@ -6,11 +6,7 @@ import "core:testing"
 // ---- helpers -----------------------------------------------------------------
 
 @(private = "file")
-start_logic :: proc(
-	t: ^testing.T,
-	puzzle: Logic_Puzzle,
-	loc := #caller_location,
-) -> Logic_Workspace {
+start_logic :: proc(t: ^testing.T, puzzle: Puzzle, loc := #caller_location) -> Logic_Workspace {
 	w, err := logic_workspace_init(puzzle)
 	testing.expectf(t, err == .None, "%s starts: %v", puzzle.title, err, loc = loc)
 	return w
@@ -115,7 +111,7 @@ BROKEN_PROMISE :: 3 // ¬(p → q) ⟶ p ∧ ¬q, par 3
 given_a_logic_puzzle_when_it_starts_then_the_whole_start_formula_is_selected :: proc(
 	t: ^testing.T,
 ) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	expect_current(t, &w, "¬(p ∧ q)")
 	testing.expect_value(t, logic_workspace_step(&w), 0)
 	testing.expect(t, !logic_workspace_solved(&w), "not solved at the start")
@@ -142,7 +138,7 @@ given_a_puzzle_that_cannot_be_played_when_it_starts_then_the_reason_is_reported 
 	_, err = logic_workspace_init({title = "DONE", start = "p ∧ q", goal = "p ∧ q"})
 	testing.expect_value(t, err, Workspace_Error.Unsolvable) // nothing to do
 	// Control: a shipped puzzle starts.
-	_, err = logic_workspace_init(LOGIC_PUZZLES[MIRROR])
+	_, err = logic_workspace_init(puzzles_in(.Logic)[MIRROR])
 	testing.expect_value(t, err, Workspace_Error.None)
 }
 
@@ -157,7 +153,7 @@ given_a_started_puzzle_when_a_tile_is_clicked_then_that_parts_moves_are_offered 
 	t: ^testing.T,
 ) {
 	// Given: ¬(p → q), whole formula selected.
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 	logic_workspace_step_selection(&w, 1) // move the cursor off the first move
 	// When: the → tile is clicked.
 	click_tile(t, &w, "→")
@@ -177,7 +173,7 @@ given_a_started_puzzle_when_a_tile_is_clicked_then_that_parts_moves_are_offered 
 
 @(test)
 given_a_node_outside_the_formula_when_selected_then_nothing_changes :: proc(t: ^testing.T) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	click_tile(t, &w, "∧")
 	before := w
 	logic_workspace_select(&w, logic.NO_FORMULA)
@@ -190,7 +186,7 @@ given_a_node_outside_the_formula_when_selected_then_nothing_changes :: proc(t: ^
 
 @(test)
 given_offered_moves_when_the_cursor_moves_then_it_wraps_and_stays_in_range :: proc(t: ^testing.T) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR]) // two moves offered
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR]) // two moves offered
 	logic_workspace_step_selection(&w, 1)
 	testing.expect_value(t, w.selected_move, 1)
 	logic_workspace_step_selection(&w, 1)
@@ -215,7 +211,7 @@ given_offered_moves_when_the_cursor_moves_then_it_wraps_and_stays_in_range :: pr
 given_a_selected_move_when_previewed_then_the_result_shows_and_nothing_is_committed :: proc(
 	t: ^testing.T,
 ) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	result, ok := logic_workspace_preview(&w)
 	testing.expect(t, ok, "a move is selected")
 	buf: [128]u8
@@ -227,7 +223,7 @@ given_a_selected_move_when_previewed_then_the_result_shows_and_nothing_is_commit
 @(test)
 given_the_broken_promise_when_played_move_by_move_then_it_is_solved_at_par :: proc(t: ^testing.T) {
 	// Given: ¬(p → q) ⟶ p ∧ ¬q.
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 
 	// When: the implication is rewritten.
 	click_tile(t, &w, "→")
@@ -261,7 +257,7 @@ given_the_broken_promise_when_played_move_by_move_then_it_is_solved_at_par :: pr
 given_a_solved_puzzle_when_more_moves_are_tried_then_none_are_offered_or_applied :: proc(
 	t: ^testing.T,
 ) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	testing.expect(t, logic_workspace_apply(&w), "De Morgan is the first move offered")
 	testing.expect(t, logic_workspace_solved(&w), "one move solves the mirror")
 	testing.expect_value(t, w.moves.count, 0)
@@ -274,7 +270,7 @@ given_a_solved_puzzle_when_more_moves_are_tried_then_none_are_offered_or_applied
 @(test)
 given_a_full_history_when_another_move_is_applied_then_it_is_refused :: proc(t: ^testing.T) {
 	// Given: ¬¬ added MAX_HISTORY - 1 times, which never solves the mirror.
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	for _ in 0 ..< MAX_HISTORY - 1 {
 		choose(t, &w, .Double_Negation, .Backward)
 		if !testing.expect(t, logic_workspace_apply(&w), "room for this move") { return }
@@ -294,7 +290,7 @@ given_a_full_history_when_another_move_is_applied_then_it_is_refused :: proc(t: 
 given_applied_moves_when_undone_then_the_previous_formula_returns_with_all_selected :: proc(
 	t: ^testing.T,
 ) {
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 	testing.expect(t, !logic_workspace_undo(&w), "the start can't be undone")
 	click_tile(t, &w, "→")
 	choose(t, &w, .Implication, .Forward)
@@ -308,7 +304,7 @@ given_applied_moves_when_undone_then_the_previous_formula_returns_with_all_selec
 
 @(test)
 given_progress_when_restarted_then_the_start_formula_returns :: proc(t: ^testing.T) {
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 	click_tile(t, &w, "→")
 	choose(t, &w, .Implication, .Forward)
 	logic_workspace_apply(&w)
@@ -331,7 +327,7 @@ given_progress_when_restarted_then_the_start_formula_returns :: proc(t: ^testing
 given_each_logic_puzzle_when_played_by_following_hints_then_it_is_solved_at_par :: proc(
 	t: ^testing.T,
 ) {
-	for puzzle in LOGIC_PUZZLES {
+	for puzzle in puzzles_in(.Logic) {
 		w := start_logic(t, puzzle)
 		for _ in 0 ..< puzzle.par {
 			if !testing.expectf(t, logic_workspace_take_hint(&w), "%s: a hint", puzzle.title) {
@@ -359,7 +355,7 @@ given_each_logic_puzzle_when_played_by_following_hints_then_it_is_solved_at_par 
 
 @(test)
 given_a_hint_when_taken_then_it_is_shown_ready_to_apply_but_not_applied :: proc(t: ^testing.T) {
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 	hint, ok := logic_workspace_hint(&w)
 	testing.expect(t, ok, "the start has a hint")
 	testing.expect(t, logic_workspace_take_hint(&w), "taking it works")
@@ -377,7 +373,7 @@ given_a_player_who_wandered_off_when_hints_are_followed_then_they_still_solve_it
 	t: ^testing.T,
 ) {
 	// Given: a detour, ¬¬ added around the whole formula.
-	w := start_logic(t, LOGIC_PUZZLES[BROKEN_PROMISE])
+	w := start_logic(t, puzzles_in(.Logic)[BROKEN_PROMISE])
 	choose(t, &w, .Double_Negation, .Backward)
 	logic_workspace_apply(&w)
 	// When: hints are followed from there.
@@ -391,11 +387,52 @@ given_a_player_who_wandered_off_when_hints_are_followed_then_they_still_solve_it
 
 @(test)
 given_a_solved_puzzle_when_a_hint_is_asked_then_there_is_none :: proc(t: ^testing.T) {
-	w := start_logic(t, LOGIC_PUZZLES[MIRROR])
+	w := start_logic(t, puzzles_in(.Logic)[MIRROR])
 	logic_workspace_apply(&w)
 	_, ok := logic_workspace_hint(&w)
 	testing.expect(t, !ok, "nothing left to hint")
 	testing.expect(t, !logic_workspace_take_hint(&w), "nothing to take")
 	// Control: the puzzle really is solved.
 	testing.expect(t, logic_workspace_solved(&w))
+}
+
+// ============================================================================
+// Feature: the formula fits on the slate
+//   Rule: no move is offered whose result would have more than
+//         LOGIC_MAX_TILES tiles; a result of exactly that many is fine.
+// ============================================================================
+
+@(test)
+given_a_formula_near_the_tile_limit_when_moves_are_offered_then_none_overflows_it :: proc(
+	t: ^testing.T,
+) {
+	// Given: 34 negations of (p ∧ q): 34 + 5 = 39 tiles, one under the limit.
+	NEGATIONS :: 34
+	buf: [NEGATIONS * 3 + 16]u8
+	n := 0
+	for _ in 0 ..< NEGATIONS { n += copy(buf[n:], "¬") }
+	n += copy(buf[n:], "(p ∧ q)")
+	w := start_logic(t, {title = "TOWER", start = string(buf[:n]), goal = "p ∧ q"})
+	tiles := logic.formula_tiles(logic_workspace_current(&w))
+	if !testing.expect_value(t, tiles.count, LOGIC_MAX_TILES - 1) { return }
+
+	// Then: at the whole formula, removing ¬¬ is offered (−2 tiles) but adding
+	// it is not (+2 tiles, over the limit).
+	expect_offered_moves(t, &w, {{.Double_Negation, .Forward}})
+
+	// When: the innermost negation, ¬(p ∧ q), is selected.
+	click_tile(t, &w, "¬", NEGATIONS - 1)
+	// Then: De Morgan, to exactly the limit ((¬p ∨ ¬q): one tile more), is
+	// offered; adding ¬¬ still is not.
+	choose(t, &w, .De_Morgan, .Forward)
+	for m in w.moves.items[:w.moves.count] {
+		testing.expectf(
+			t,
+			!(m.rule == .Double_Negation && m.direction == .Backward),
+			"adding ¬¬ would overflow the slate",
+		)
+	}
+	testing.expect(t, logic_workspace_apply(&w), "De Morgan applies")
+	after := logic.formula_tiles(logic_workspace_current(&w))
+	testing.expect_value(t, after.count, LOGIC_MAX_TILES)
 }
