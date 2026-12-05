@@ -84,14 +84,26 @@ describe_move :: proc(f: Formula, m: Move) -> Move_View {
 	f := f
 	parts, ok := match_move(&f, m)
 	if !ok { return {} }
-	return {name = RULE_NAMES[m.rule], law = law_text(m.rule, parts.op)}
+	return {name = RULE_NAMES[m.rule], law = law_text(m.rule, parts)}
 }
 
 // Whether `rule` is a simplifying law: Forward only, and its result always has
 // fewer nodes than what it replaces. Such a move is undone with Undo, as no
 // move can rebuild what it removed.
 simplifies :: proc(rule: Rule) -> bool {
-	// TODO(logic chunk 6)
+	switch rule {
+	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
+		return true
+	case .Double_Negation,
+		 .De_Morgan,
+		 .Implication,
+		 .Contraposition,
+		 .Biconditional,
+		 .Commutation,
+		 .Association,
+		 .Distribution:
+		return false
+	}
 	return false
 }
 
@@ -104,6 +116,9 @@ Parts :: struct {
 	// The connective that picks the law's case: the outer connective of the
 	// law's LEFT side (De Morgan: the one under ¬). Unused by single-case laws.
 	op:      Connective,
+	// The constant in the law: Domination's ⊥ / ⊤, Constant_Negation's
+	// negated constant.
+	value:   bool,
 }
 
 @(private = "file")
@@ -206,8 +221,46 @@ match_move :: proc(f: ^Formula, m: Move) -> (p: Parts, ok: bool) {
 		if !same_node(f, left.left, f, right.left, 0) { return }
 		return {a = left.left, b = left.right, c = right.right, op = left.op}, true
 
-	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
-		return // TODO(logic chunk 6)
+	case .Identity, .Domination:
+		// a ∧ ⊤ / a ∨ ⊥ (identity), a ∧ ⊥ / a ∨ ⊤ (domination)
+		if !forward { return } 	// simplifying laws run Forward only
+		bin := node.(Bin) or_return
+		if !is_and_or(bin.op) { return }
+		constant := f.nodes[bin.right].(Const) or_return
+		// The neutral constant is ⊤ for ∧ and ⊥ for ∨; the other dominates.
+		neutral := constant.value == (bin.op == .And)
+		if neutral != (m.rule == .Identity) { return }
+		return {a = bin.left, op = bin.op, value = constant.value}, true
+
+	case .Complement, .Idempotence:
+		// a ∧ ¬a / a ∨ ¬a (complement), a ∧ a / a ∨ a (idempotence)
+		if !forward { return }
+		bin := node.(Bin) or_return
+		if !is_and_or(bin.op) { return }
+		other := bin.right
+		if m.rule == .Complement {
+			neg := f.nodes[bin.right].(Not) or_return
+			other = neg.operand
+		}
+		if !same_node(f, bin.left, f, other, 0) { return }
+		return {a = bin.left, op = bin.op}, true
+
+	case .Absorption:
+		// a ∧ (a ∨ b), a ∨ a ∧ b
+		if !forward { return }
+		bin := node.(Bin) or_return
+		if !is_and_or(bin.op) { return }
+		inner := f.nodes[bin.right].(Bin) or_return
+		if inner.op != dual(bin.op) { return }
+		if !same_node(f, bin.left, f, inner.left, 0) { return }
+		return {a = bin.left, b = inner.right, op = bin.op}, true
+
+	case .Constant_Negation:
+		// ¬⊤, ¬⊥
+		if !forward { return }
+		neg := node.(Not) or_return
+		constant := f.nodes[neg.operand].(Const) or_return
+		return {value = constant.value}, true
 	}
 	return
 }
@@ -348,8 +401,14 @@ rewritten :: proc(b: ^Builder, p: ^Parts) -> Formula_Id {
 		inner := emit_bin(b, dual(p.op), copy_tree(b, p.b, 0), copy_tree(b, p.c, 0))
 		return emit_bin(b, p.op, a(b, p), inner)
 
-	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
-		return NO_FORMULA // TODO(logic chunk 6): never reached while they don't match
+	case .Identity, .Idempotence, .Absorption: // a ∧ ⊤ ≡ a, a ∧ a ≡ a, a ∧ (a ∨ b) ≡ a, and their ∨ cases
+			return a(b, p)
+	case .Domination: // a ∧ ⊥ ≡ ⊥, a ∨ ⊤ ≡ ⊤: the dominating constant is what remains
+			return emit(b, Const{value = p.value})
+	case .Complement: // a ∨ ¬a ≡ ⊤, a ∧ ¬a ≡ ⊥
+			return emit(b, Const{value = p.op == .Or})
+	case .Constant_Negation: // ¬⊤ ≡ ⊥, ¬⊥ ≡ ⊤
+			return emit(b, Const{value = !p.value})
 	}
 	return NO_FORMULA
 }
@@ -374,9 +433,11 @@ RULE_NAMES := [Rule]string {
 	.Constant_Negation = "Constant negation",
 }
 
-// The law as written, left ≡ right; `op` picks the case of a multi-case law.
+// The law as written, left ≡ right; the matched parts pick the case of a
+// multi-case law.
 @(private = "file")
-law_text :: proc(rule: Rule, op: Connective) -> string {
+law_text :: proc(rule: Rule, p: Parts) -> string {
+	op := p.op
 	switch rule {
 	case .Double_Negation: return "¬¬a ≡ a"
 	case .De_Morgan:
@@ -397,8 +458,12 @@ law_text :: proc(rule: Rule, op: Connective) -> string {
 		return(
 				op == .And ? "a ∧ (b ∨ c) ≡ a ∧ b ∨ a ∧ c" : "a ∨ b ∧ c ≡ (a ∨ b) ∧ (a ∨ c)" \
 			)
-	case .Identity, .Domination, .Complement, .Idempotence, .Absorption, .Constant_Negation:
-		return "" // TODO(logic chunk 6)
+	case .Identity: return op == .And ? "a ∧ ⊤ ≡ a" : "a ∨ ⊥ ≡ a"
+	case .Domination: return op == .And ? "a ∧ ⊥ ≡ ⊥" : "a ∨ ⊤ ≡ ⊤"
+	case .Complement: return op == .And ? "a ∧ ¬a ≡ ⊥" : "a ∨ ¬a ≡ ⊤"
+	case .Idempotence: return op == .And ? "a ∧ a ≡ a" : "a ∨ a ≡ a"
+	case .Absorption: return op == .And ? "a ∧ (a ∨ b) ≡ a" : "a ∨ a ∧ b ≡ a"
+	case .Constant_Negation: return p.value ? "¬⊤ ≡ ⊥" : "¬⊥ ≡ ⊤"
 	}
 	return ""
 }
