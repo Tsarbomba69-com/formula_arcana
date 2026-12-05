@@ -221,3 +221,38 @@ given_a_formula_scrambled_by_random_moves_when_solved_then_a_solution_at_most_th
 	}
 	testing.expect_value(t, solved, 40)
 }
+
+// ============================================================================
+// Feature: solutions replay on the caller's own formula
+//   Rule: the moves name nodes of the formulas apply_move produces from the
+//         start the caller passed in, however its arena is laid out.
+// ============================================================================
+
+@(test)
+given_a_start_laid_out_differently_from_a_parse_when_solved_then_the_solution_replays_on_it :: proc(
+	t: ^testing.T,
+) {
+	// Given: ¬(p ∧ q) built by hand with its root first, the reverse of the
+	// parser's order, so a node id in the parsed copy names a different node
+	// here (the parser puts ¬ last, at id 3; here id 3 is p).
+	start: Formula
+	start.nodes[0] = Not {
+		operand = 1,
+	}
+	start.nodes[1] = Bin {
+		op    = .And,
+		left  = 3,
+		right = 2,
+	}
+	start.nodes[2] = Var{'q'}
+	start.nodes[3] = Var{'p'}
+	start.count = 4
+	start.root = 0
+	goal := parse_ok(t, "¬p ∨ ¬q")
+	// When: it is solved.
+	s := solve(start, goal, 4)
+	// Then: the one De Morgan move names this formula's root, and replays.
+	testing.expect_value(t, s.status, Solve_Status.Solved)
+	if s.count == 1 { testing.expect_value(t, s.moves[0].at, start.root) }
+	expect_replays_to_goal(t, start, goal, s)
+}

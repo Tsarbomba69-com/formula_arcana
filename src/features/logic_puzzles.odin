@@ -86,6 +86,9 @@ LOGIC_PUZZLES := [?]Logic_Puzzle {
 // Parses a LOGIC puzzle's start and goal. ok == false if either fails to
 // parse (which the catalog tests rule out for every shipped puzzle).
 parse_logic_puzzle :: proc(puzzle: Logic_Puzzle) -> (start, goal: logic.Formula, ok: bool) {
-	// TODO(logic chunk 8)
-	return
+	start_err, goal_err: logic.Parse_Error
+	start, start_err = logic.parse_formula(puzzle.start)
+	goal, goal_err = logic.parse_formula(puzzle.goal)
+	if start_err != .None || goal_err != .None { return {}, {}, false }
+	return start, goal, true
 }
