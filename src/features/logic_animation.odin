@@ -12,12 +12,43 @@ import "core:math"
 // with the Transformation screen's rewind look: tiles melt and re-form under
 // the « REWINDING banner. Restart melts the formula back to the start.
 //
+// One law has its own choreography: forward Distribution plays like the
+// Transformation screen's Distribute. A copy of the factor "a ∘" visits each
+// term of the brackets in turn, then the formula cross-fades into the result.
+// Backward Distribution (factoring) is its mirror: the forward choreography of
+// the inverse move, time reversed. The formula cross-fades into the bracketed
+// one, then a copy of the factor leaves each term and merges into the factor.
+//
 // Pure data and timing; drawing is in logic_gameplay_view.odin, which draws
 // whatever logic_animation_frame says.
 // ============================================================================
 
 LOGIC_MOVE_DURATION :: f32(0.8)
 LOGIC_RESTART_CAPTION :: "Back to the start"
+// Two passes of the factor, then the settle, timed as ALGEBRA's Distribute.
+LOGIC_DISTRIBUTION_DURATION :: 2 * GP_DISTRIBUTION_PASS_DURATION + GP_DISTRIBUTION_SETTLE_DURATION
+
+// How a Move animation's tiles behave.
+Logic_Choreography :: enum {
+	Glide, // surviving tiles travel, removed ones fade out, new ones fade in
+	Distribute, // forward Distribution: the factor is passed to each term
+}
+
+// Forward Distribution, a ∘ (b • c): source tile ranges, first and last
+// inclusive (brackets included where the formula prints them).
+Logic_Distribution :: struct {
+	factor:  [2]int, // "a ∘": a's tiles, then the connective
+	targets: [2][2]int, // b's tiles, then c's
+}
+
+// What the banner over the formula says during a forward Move.
+Logic_Banner :: enum {
+	Caption, // the rule's name, upper-cased
+	Passing_Factor, // "PASSING FACTOR · 01 / 02" (stage / stages)
+	Distributed, // "DISTRIBUTED"
+	Factoring, // backward: "FACTORING", while the formula folds into brackets
+	Gathering_Factor, // backward: "GATHERING FACTOR · 01 / 02"
+}
 
 Logic_Animation_Kind :: enum {
 	None,
@@ -40,6 +71,12 @@ Logic_Animation :: struct {
 	// tile; the rest fade in. Matched tiles always read the same.
 	source_to_result: [logic.MAX_TILES]int,
 	result_matched:   [logic.MAX_TILES]bool,
+	choreography:     Logic_Choreography,
+	distribution:     Logic_Distribution, // when choreography == .Distribute
+	// Backward Distribution: `distribution` names tiles of `result` (the
+	// bracketed formula), and frames are the forward choreography result →
+	// source, time reversed.
+	mirrored:         bool,
 }
 
 // One tile as drawn at some moment: where, and how present (1 = solid,
@@ -48,11 +85,17 @@ Logic_Animation_Tile :: struct {
 	tile:     logic.Tile,
 	rect:     shared.Rect,
 	presence: f32,
+	card:     bool, // part of the travelling factor card (drawn last, on a card)
 }
 
 Logic_Animation_Frame :: struct {
-	items: [2 * logic.MAX_TILES]Logic_Animation_Tile,
-	count: int,
+	items:         [3 * logic.MAX_TILES]Logic_Animation_Tile,
+	count:         int,
+	banner:        Logic_Banner,
+	stage, stages: int, // Passing_Factor: which pass (from 1) of how many
+	card:          shared.Rect, // the factor card's outline, when a card item is present
+	highlight:     shared.Rect, // the term the card has landed on
+	has_highlight: bool,
 }
 
 // The animation of `move` taking `before` to `after`, ready to play forward
@@ -77,6 +120,21 @@ logic_move_animation :: proc(
 	a.result = logic.formula_tiles(after)
 	if a.source.count == 0 || a.result.count == 0 { return {}, false }
 	lg_align_tiles(&a)
+	if move.rule == .Distribution {
+		d: Logic_Distribution
+		found := false
+		if move.direction == .Forward {
+			d, found = lg_find_distribution(before, a.source, move.at)
+		} else if inverse, has := lg_inverse_distribution(before, after); has {
+			d, found = lg_find_distribution(after, a.result, inverse)
+		}
+		if found {
+			a.choreography = .Distribute
+			a.distribution = d
+			a.duration = LOGIC_DISTRIBUTION_DURATION
+			a.mirrored = move.direction == .Backward
+		}
+	}
 	return a, true
 }
 
@@ -136,6 +194,10 @@ logic_animation_frame :: proc(
 				}
 			}
 	case .Move:
+		if a.choreography == .Distribute {
+			lg_distribution_frame(&frame, a, box)
+			return
+		}
 		for i in 0 ..< a.source.count {
 			from := lg_tile_rect(box, a.source.count, i)
 			j := a.source_to_result[i]
@@ -255,4 +317,172 @@ lg_align_tiles :: proc(a: ^Logic_Animation) {
 		if best_i < 0 { break }
 		pair(a, best_i, best_j)
 	}
+}
+
+// ---- Distribution --------------------------------------------------------------
+
+// The factor and the two terms of a forward Distribution at `at`, as source
+// tile ranges. found == false when the formula is not a ∘ (b • c) there.
+@(private = "file")
+lg_find_distribution :: proc(
+	f: logic.Formula,
+	tiles: logic.Tile_List,
+	at: logic.Formula_Id,
+) -> (
+	d: Logic_Distribution,
+	found: bool,
+) {
+	f := f
+	tiles := tiles
+	if int(at) < 0 || int(at) >= f.count { return }
+	outer := f.nodes[at].(logic.Bin) or_return
+	inner := f.nodes[outer.right].(logic.Bin) or_return
+	factor := lg_subtree_tiles(&f, &tiles, outer.left) or_return
+	connective := -1
+	for i in factor[1] + 1 ..< tiles.count {
+		if tiles.items[i].kind == .Connective && tiles.items[i].node == at {
+			connective = i
+			break
+		}
+	}
+	if connective < 0 { return }
+	d.factor = {factor[0], connective}
+	d.targets[0] = lg_subtree_tiles(&f, &tiles, inner.left) or_return
+	d.targets[1] = lg_subtree_tiles(&f, &tiles, inner.right) or_return
+	return d, true
+}
+
+// The node of `after` where forward Distribution gives back `before`: the
+// bracketed subformula a backward Distribution (factoring) produced.
+@(private = "file")
+lg_inverse_distribution :: proc(before, after: logic.Formula) -> (at: logic.Formula_Id, ok: bool) {
+	for i in 0 ..< after.count {
+		moves := logic.valid_moves(after, logic.Formula_Id(i))
+		for m in moves.items[:moves.count] {
+			if m.rule != .Distribution || m.direction != .Forward { continue }
+			result := logic.apply_move(after, m)
+			if result.error == .None && logic.same_formula(result.formula, before) {
+				return m.at, true
+			}
+		}
+	}
+	return
+}
+
+// First and last tile of subformula `root` (its brackets included).
+@(private = "file")
+lg_subtree_tiles :: proc(
+	f: ^logic.Formula,
+	tiles: ^logic.Tile_List,
+	root: logic.Formula_Id,
+) -> (
+	span: [2]int,
+	ok: bool,
+) {
+	inside: [logic.MAX_NODES]bool
+	mark :: proc(f: ^logic.Formula, id: logic.Formula_Id, inside: ^[logic.MAX_NODES]bool) {
+		if int(id) < 0 || int(id) >= f.count || inside[id] { return }
+		inside[id] = true
+		#partial switch n in f.nodes[id] {
+		case logic.Not: mark(f, n.operand, inside)
+		case logic.Bin:
+			mark(f, n.left, inside)
+			mark(f, n.right, inside)
+		}
+	}
+	mark(f, root, &inside)
+	span = {-1, -1}
+	for i in 0 ..< tiles.count {
+		node := tiles.items[i].node
+		if int(node) < 0 || int(node) >= f.count || !inside[node] { continue }
+		if span[0] < 0 { span[0] = i }
+		span[1] = i
+	}
+	return span, span[0] >= 0
+}
+
+// ALGEBRA's Distribute, for LOGIC tiles: each pass lifts a copy of the factor
+// off its tiles and carries it, arcing, to the centre of the next term, which
+// is outlined once the card lands (gp_draw_distribution_animation). Then the
+// source cross-fades into the result. The card fades in over the start of each
+// pass, so the first frame shows the formula alone.
+@(private = "file")
+lg_distribution_frame :: proc(
+	frame: ^Logic_Animation_Frame,
+	a: Logic_Animation,
+	box: shared.Rect,
+) {
+	d := a.distribution
+	time := logic_animation_time(a)
+	from, to := a.source, a.result
+	if a.mirrored {
+		from, to = a.result, a.source
+		time = a.duration - time
+	}
+	n := from.count
+	pass_time := 2 * GP_DISTRIBUTION_PASS_DURATION
+	if time >= pass_time {
+		settle := clamp((time - pass_time) / GP_DISTRIBUTION_SETTLE_DURATION, 0, 1)
+		frame.banner = a.mirrored ? .Factoring : .Distributed
+		for i in 0 ..< n {
+			lg_push_frame_tile(frame, from.items[i], lg_tile_rect(box, n, i), 1 - settle)
+		}
+		for j in 0 ..< to.count {
+			lg_push_frame_tile(frame, to.items[j], lg_tile_rect(box, to.count, j), settle)
+		}
+		return
+	}
+
+	stage := min(int(time / GP_DISTRIBUTION_PASS_DURATION), 1)
+	progress := clamp(
+		(time - f32(stage) * GP_DISTRIBUTION_PASS_DURATION) / GP_DISTRIBUTION_PASS_DURATION,
+		0,
+		1,
+	)
+	frame.banner = .Passing_Factor
+	frame.stage, frame.stages = stage + 1, 2
+	if a.mirrored { 	// reversed, the passes run last to first
+		frame.banner = .Gathering_Factor
+		frame.stage = 2 - stage
+	}
+	for i in 0 ..< n {
+		lg_push_frame_tile(frame, from.items[i], lg_tile_rect(box, n, i), 1)
+	}
+
+	home := lg_span_rect(box, n, d.factor)
+	target := lg_span_rect(box, n, d.targets[stage])
+	travel := clamp(progress / 0.72, 0, 1)
+	eased := travel * travel * (3 - 2 * travel)
+	dx := (target.x + target.w / 2) - (home.x + home.w / 2)
+	dy := (target.y + target.h / 2) - (home.y + home.h / 2)
+	shift := shared.Vec2{dx * eased, dy * eased - math.sin(travel * math.PI) * LG_TRAVEL_LIFT_MAX}
+	if travel >= 1 {
+		frame.highlight = target
+		frame.has_highlight = true
+	}
+	presence := clamp(progress / LG_CARD_FADE_IN, 0, 1)
+	frame.card = {home.x + shift.x, home.y + shift.y, home.w, home.h}
+	for i in d.factor[0] ..= d.factor[1] {
+		r := lg_tile_rect(box, n, i)
+		start := frame.count
+		lg_push_frame_tile(
+			frame,
+			from.items[i],
+			{r.x + shift.x, r.y + shift.y, r.w, r.h},
+			presence,
+		)
+		if frame.count > start { frame.items[start].card = true }
+	}
+}
+
+// The share of a pass over which the factor card fades in.
+@(private = "file")
+LG_CARD_FADE_IN :: f32(0.06)
+
+// The rect around tiles span[0] ..= span[1] of a formula laid out in `box`.
+@(private = "file")
+lg_span_rect :: proc(box: shared.Rect, count: int, span: [2]int) -> shared.Rect {
+	first := lg_tile_rect(box, count, span[0])
+	last := lg_tile_rect(box, count, span[1])
+	return {first.x, first.y, last.x + last.w - first.x, first.h}
 }

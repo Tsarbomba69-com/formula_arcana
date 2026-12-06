@@ -363,3 +363,255 @@ given_a_rewind_when_time_passes_then_it_runs_faster_and_backwards :: proc(t: ^te
 	logic_animation_tick(&a, rewind * 0.2)
 	testing.expect_value(t, a.kind, Logic_Animation_Kind.None)
 }
+
+// ============================================================================
+// Feature: Distribution passes its factor like ALGEBRA's Distribute
+//   Rule: forward, a ∘ (b • c) lifts a copy of "a ∘" and carries it to b, then
+//         to c, outlining each as it lands ("PASSING FACTOR · 01 / 02"), then
+//         cross-fades into the result ("DISTRIBUTED"). Backward (factoring)
+//         keeps the glide.
+// ============================================================================
+
+@(private = "file")
+card_items :: proc(frame: ^Logic_Animation_Frame) -> (texts: [8]string, count: int) {
+	for item in frame.items[:frame.count] {
+		if !item.card || item.presence <= 0.001 { continue }
+		if count < len(texts) {
+			texts[count] = item.tile.text
+			count += 1
+		}
+	}
+	return
+}
+
+@(private = "file")
+expect_distribution :: proc(
+	t: ^testing.T,
+	src: string,
+	text: string,
+	factor: [2]int,
+	targets: [2][2]int,
+	loc := #caller_location,
+) -> (
+	a: Logic_Animation,
+	ok: bool,
+) {
+	a = animate(t, src, text, 0, .Distribution, .Forward, loc) or_return
+	testing.expect_value(t, a.choreography, Logic_Choreography.Distribute, loc = loc)
+	testing.expect_value(t, a.distribution.factor, factor, loc = loc)
+	testing.expect_value(t, a.distribution.targets, targets, loc = loc)
+	testing.expect_value(t, a.duration, LOGIC_DISTRIBUTION_DURATION, loc = loc)
+	return a, true
+}
+
+@(test)
+given_a_forward_distribution_when_animated_then_the_factor_and_its_two_terms_are_found :: proc(
+	t: ^testing.T,
+) {
+	// p ∧ ( q ∨ r ): the factor is "p ∧", the terms q and r.
+	_, _ = expect_distribution(t, "p ∧ (q ∨ r)", "∧", {0, 1}, {{3, 3}, {5, 5}})
+	// ¬ p ∨ q ∧ r: a negated factor, terms without brackets.
+	_, _ = expect_distribution(t, "¬p ∨ q ∧ r", "∨", {0, 2}, {{3, 3}, {5, 5}})
+	// ( p ∨ q ) ∧ ( r ∨ s ): a bracketed factor carries its brackets.
+	_, _ = expect_distribution(t, "(p ∨ q) ∧ (r ∨ s)", "∧", {0, 5}, {{7, 7}, {9, 9}})
+	// p ∧ ( ¬ q ∨ r ): a term of several tiles.
+	_, _ = expect_distribution(t, "p ∧ (¬q ∨ r)", "∧", {0, 1}, {{3, 4}, {6, 6}})
+}
+
+@(test)
+given_a_forward_distribution_when_it_plays_then_the_factor_card_visits_each_term_in_turn :: proc(
+	t: ^testing.T,
+) {
+	a, ok := expect_distribution(t, "p ∧ (q ∨ r)", "∧", {0, 1}, {{3, 3}, {5, 5}})
+	if !ok { return }
+	n := a.source.count
+	pass := GP_DISTRIBUTION_PASS_DURATION
+
+	// Halfway through the first pass: "p ∧" is in flight towards q, every
+	// source tile still solid in its slot.
+	frame := logic_animation_frame(at_time(a, pass * 0.4, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Passing_Factor)
+	testing.expect_value(t, frame.stage, 1)
+	testing.expect_value(t, frame.stages, 2)
+	texts, count := card_items(&frame)
+	testing.expect(t, count == 2 && texts[0] == "p" && texts[1] == "∧", "the card reads p ∧")
+	start := lg_tile_rect(BOX, n, 0)
+	q := lg_tile_rect(BOX, n, 3)
+	testing.expectf(
+		t,
+		frame.card.x > start.x && frame.card.x < q.x,
+		"the card at %v, on its way from %v to %v",
+		frame.card,
+		start,
+		q,
+	)
+	testing.expect(t, !frame.has_highlight, "q is not outlined before the card lands")
+	solid := 0
+	for item in frame.items[:frame.count] {
+		if !item.card && item.presence > 0.999 { solid += 1 }
+	}
+	testing.expect_value(t, solid, n)
+
+	// Landed: q is outlined.
+	frame = logic_animation_frame(at_time(a, pass * 0.9, .Forward), BOX)
+	testing.expect(t, frame.has_highlight && near(frame.highlight, q), "q is outlined")
+
+	// Second pass: on its way to r.
+	frame = logic_animation_frame(at_time(a, pass * 1.4, .Forward), BOX)
+	testing.expect_value(t, frame.stage, 2)
+	r := lg_tile_rect(BOX, n, 5)
+	testing.expectf(
+		t,
+		frame.card.x > start.x && frame.card.x < r.x,
+		"the card heads for r: %v",
+		frame.card,
+	)
+	frame = logic_animation_frame(at_time(a, pass * 1.9, .Forward), BOX)
+	testing.expect(t, frame.has_highlight && near(frame.highlight, r), "r is outlined")
+
+	// Settling: no card, the two formulas cross-fade.
+	frame = logic_animation_frame(
+		at_time(a, 2 * pass + GP_DISTRIBUTION_SETTLE_DURATION / 2, .Forward),
+		BOX,
+	)
+	testing.expect_value(t, frame.banner, Logic_Banner.Distributed)
+	_, count = card_items(&frame)
+	testing.expect_value(t, count, 0)
+	fading := 0
+	for item in frame.items[:frame.count] {
+		if item.presence > 0.01 && item.presence < 0.99 { fading += 1 }
+	}
+	testing.expect_value(t, fading, a.source.count + a.result.count)
+}
+
+@(test)
+given_a_forward_distribution_when_played_or_undone_then_it_starts_and_ends_on_the_formulas :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src, op: string, // the formula and its outer connective
+	}
+	for c in ([?]Case{{"p ∧ (q ∨ r)", "∧"}, {"¬p ∨ q ∧ r", "∨"}, {"(p ∨ q) ∧ (r ∨ s)", "∧"}}) {
+		src := c.src
+		a, ok := animate(t, src, c.op, 0, .Distribution, .Forward)
+		if !ok { return }
+		first := logic_animation_frame(at_time(a, 0, .Forward), BOX)
+		last := logic_animation_frame(at_time(a, a.duration, .Forward), BOX)
+		undo_first := logic_animation_frame(at_time(a, 0, .Rewind), BOX)
+		undo_last := logic_animation_frame(at_time(a, a.duration, .Rewind), BOX)
+		if !testing.expectf(
+			t,
+			shows_exactly(&first, &a.source) &&
+			shows_exactly(&last, &a.result) &&
+			shows_exactly(&undo_first, &a.result) &&
+			shows_exactly(&undo_last, &a.source),
+			"%q: frames start and end on the formulas",
+			src,
+		) {
+			return
+		}
+	}
+}
+
+@(test)
+given_a_backward_distribution_when_animated_then_it_mirrors_the_forward_one :: proc(
+	t: ^testing.T,
+) {
+	// p ∧ q ∨ p ∧ r → p ∧ ( q ∨ r ): the ranges are the bracketed formula's.
+	a, ok := animate(t, "p ∧ q ∨ p ∧ r", "∨", 0, .Distribution, .Backward)
+	if !ok { return }
+	testing.expect_value(t, a.choreography, Logic_Choreography.Distribute)
+	testing.expect(t, a.mirrored, "mirrored")
+	testing.expect_value(t, a.duration, LOGIC_DISTRIBUTION_DURATION)
+	testing.expect_value(t, a.distribution.factor, [2]int{0, 1})
+	testing.expect_value(t, a.distribution.targets, [2][2]int{{3, 3}, {5, 5}})
+
+	// Every frame is the forward Distribution of the result, time reversed.
+	forward, f_ok := animate(t, "p ∧ (q ∨ r)", "∧", 0, .Distribution, .Forward)
+	if !f_ok { return }
+	samples := [?]f32{0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1}
+	for u in samples {
+		back := logic_animation_frame(at_time(a, u * a.duration, .Forward), BOX)
+		ahead := logic_animation_frame(at_time(forward, (1 - u) * a.duration, .Forward), BOX)
+		same := back.count == ahead.count && back.has_highlight == ahead.has_highlight
+		for k in 0 ..< min(back.count, ahead.count) {
+			x, y := back.items[k], ahead.items[k]
+			if x.tile.text != y.tile.text ||
+			   !near(x.rect, y.rect) ||
+			   math.abs(x.presence - y.presence) > 0.001 ||
+			   x.card != y.card {
+				same = false
+			}
+		}
+		if !testing.expectf(t, same, "at %v the frame mirrors the forward one", u) { return }
+	}
+}
+
+@(test)
+given_a_backward_distribution_when_it_plays_then_it_factors_and_gathers_the_copies :: proc(
+	t: ^testing.T,
+) {
+	a, ok := animate(t, "p ∧ q ∨ p ∧ r", "∨", 0, .Distribution, .Backward)
+	if !ok { return }
+	pass, settle := GP_DISTRIBUTION_PASS_DURATION, GP_DISTRIBUTION_SETTLE_DURATION
+	n := a.result.count // the passes play over the bracketed formula
+
+	frame := logic_animation_frame(at_time(a, settle / 2, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Factoring)
+
+	// The first gathering leaves r: the card is between r and the factor.
+	frame = logic_animation_frame(at_time(a, settle + pass * 0.6, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Gathering_Factor)
+	testing.expect_value(t, frame.stage, 1)
+	testing.expect_value(t, frame.stages, 2)
+	factor := lg_tile_rect(BOX, n, 0)
+	r := lg_tile_rect(BOX, n, 5)
+	testing.expectf(t, frame.card.x > factor.x && frame.card.x < r.x, "the card at %v", frame.card)
+	texts, count := card_items(&frame)
+	testing.expect(t, count == 2 && texts[0] == "p" && texts[1] == "∧", "the card reads p ∧")
+
+	// Then the copy on q.
+	frame = logic_animation_frame(at_time(a, settle + pass * 1.6, .Forward), BOX)
+	testing.expect_value(t, frame.stage, 2)
+	q := lg_tile_rect(BOX, n, 3)
+	testing.expectf(
+		t,
+		frame.card.x > factor.x && frame.card.x < q.x,
+		"the card heads back from q: %v",
+		frame.card,
+	)
+}
+
+@(test)
+given_a_backward_distribution_when_played_or_undone_then_it_starts_and_ends_on_the_formulas :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src, op: string,
+	}
+	for c in ([?]Case{{"p ∧ q ∨ p ∧ r", "∨"}, {"(¬p ∨ q) ∧ (¬p ∨ r)", "∧"}, {"s ∧ (p ∧ q ∨ p ∧ r)", "∨"}}) {
+		a, ok := animate(t, c.src, c.op, 0, .Distribution, .Backward)
+		if !ok { return }
+		if !testing.expectf(
+			t,
+			a.choreography == .Distribute,
+			"%q: mirrored Distribute",
+			c.src,
+		) { return }
+		first := logic_animation_frame(at_time(a, 0, .Forward), BOX)
+		last := logic_animation_frame(at_time(a, a.duration, .Forward), BOX)
+		undo_first := logic_animation_frame(at_time(a, 0, .Rewind), BOX)
+		undo_last := logic_animation_frame(at_time(a, a.duration, .Rewind), BOX)
+		if !testing.expectf(
+			t,
+			shows_exactly(&first, &a.source) &&
+			shows_exactly(&last, &a.result) &&
+			shows_exactly(&undo_first, &a.result) &&
+			shows_exactly(&undo_last, &a.source),
+			"%q: frames start and end on the formulas",
+			c.src,
+		) {
+			return
+		}
+	}
+}

@@ -333,7 +333,12 @@ lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rec
 	if rewinding { frame_box.x += gp_rewind_jitter_at(time, a.duration) }
 
 	frame := logic_animation_frame(a, frame_box)
+	card_presence: f32 = 0
 	for item in frame.items[:frame.count] {
+		if item.card {
+			card_presence = max(card_presence, item.presence)
+			continue
+		}
 		switch {
 		case item.presence <= 0:
 		case item.presence >= 1: lg_draw_tile(v, s, item.tile, item.rect, 1)
@@ -341,14 +346,35 @@ lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rec
 		case: lg_draw_tile(v, s, item.tile, item.rect, item.presence)
 		}
 	}
+	// Distribution: the term the factor landed on, then the factor card on
+	// its dark plate, as on the Transformation screen.
+	if frame.has_highlight { gp_outline(v, frame.highlight, 2.5, GP_TEAL) }
+	if card_presence > 0 {
+		gp_fill(v, frame.card, gp_with_alpha({5, 16, 24, 255}, card_presence))
+		for item in frame.items[:frame.count] {
+			if item.card && item.presence > 0 {
+				lg_draw_tile(v, s, item.tile, item.rect, item.presence)
+			}
+		}
+		gp_outline(v, frame.card, 1.5, gp_with_alpha(GP_TEAL, card_presence))
+	}
 
 	if rewinding {
 		gp_draw_rewind_overlay_at(v, box, time, a.duration, a.caption, s.fonts.mono)
-	} else {
-		buf: [algebra.LABEL_CAP]u8
-		banner := gp_ascii_upper(a.caption, buf[:])
-		gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
+		return
 	}
+	buf: [algebra.LABEL_CAP]u8
+	banner: string
+	switch frame.banner {
+	case .Caption: banner = gp_ascii_upper(a.caption, buf[:])
+	case .Passing_Factor:
+		banner = fmt.bprintf(buf[:], "PASSING FACTOR · %02d / %02d", frame.stage, frame.stages)
+	case .Distributed: banner = "DISTRIBUTED"
+	case .Factoring: banner = "FACTORING"
+	case .Gathering_Factor:
+		banner = fmt.bprintf(buf[:], "GATHERING FACTOR · %02d / %02d", frame.stage, frame.stages)
+	}
+	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
 }
 
 // A tile part-way through melting (or re-forming, as time runs backwards):

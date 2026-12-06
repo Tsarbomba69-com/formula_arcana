@@ -955,3 +955,81 @@ given_a_renderer_with_layers_when_an_undo_rewinds_then_vanishing_tiles_melt :: p
 	testing.expect(t, capture.melt_count > 0, "tiles melt through the melt effect")
 	testing.expect_value(t, capture.layers_begun, capture.layers_ended)
 }
+
+// ============================================================================
+// Feature: Distribution plays like ALGEBRA's Distribute on the LOGIC screen
+// ============================================================================
+
+@(test)
+given_a_distribution_when_applied_on_screen_then_the_factor_is_passed_term_by_term :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	puzzle := Puzzle {
+		title    = "SPREAD",
+		category = .Logic,
+		start    = "p ∧ (q ∨ r)",
+		goal     = "p ∧ q ∨ p ∧ r",
+		par      = 1,
+	}
+	s := lg_open_puzzle(t, &ctx, puzzle)
+	if !lg_click_tile(t, &s, "∧") { return }
+	if !lg_click_move(t, &s, .Distribution, .Forward) { return }
+	_ = lg_click(&s, s.apply_node)
+	if !testing.expect_value(t, s.animation.choreography, Logic_Choreography.Distribute) { return }
+
+	capture: Gameplay_Test_Capture
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION * 0.4)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "PASSING FACTOR · 01 / 02"), "the first pass is announced")
+	p_count := 0
+	for text in capture.text[:capture.count] {
+		if text == "p" { p_count += 1 }
+	}
+	testing.expectf(t, p_count >= 2, "p is drawn on its tile and on the card (%d)", p_count)
+
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(
+		t,
+		lg_has(&capture, "PASSING FACTOR · 02 / 02"),
+		"the second pass is announced",
+	)
+
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION * 0.6 + GP_DISTRIBUTION_SETTLE_DURATION / 2)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "DISTRIBUTED"), "the settle is announced")
+
+	lg_tick(&s, LOGIC_DISTRIBUTION_DURATION)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_a_factoring_when_applied_on_screen_then_the_copies_are_gathered_back :: proc(t: ^testing.T) {
+	ctx := lg_context()
+	puzzle := Puzzle {
+		title    = "GATHER",
+		category = .Logic,
+		start    = "p ∧ q ∨ p ∧ r",
+		goal     = "p ∧ (q ∨ r)",
+		par      = 1,
+	}
+	s := lg_open_puzzle(t, &ctx, puzzle)
+	if !lg_click_tile(t, &s, "∨") { return }
+	if !lg_click_move(t, &s, .Distribution, .Backward) { return }
+	_ = lg_click(&s, s.apply_node)
+	if !testing.expect(t, s.animation.mirrored, "the mirrored choreography plays") { return }
+
+	capture: Gameplay_Test_Capture
+	lg_tick(&s, GP_DISTRIBUTION_SETTLE_DURATION / 2)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "FACTORING"), "the factoring is announced")
+	lg_tick(&s, GP_DISTRIBUTION_SETTLE_DURATION / 2 + GP_DISTRIBUTION_PASS_DURATION * 0.5)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "GATHERING FACTOR · 01 / 02"), "the first gathering")
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "GATHERING FACTOR · 02 / 02"), "the second gathering")
+	lg_tick(&s, LOGIC_DISTRIBUTION_DURATION)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
