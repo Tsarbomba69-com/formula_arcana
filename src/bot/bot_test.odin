@@ -10,10 +10,11 @@ import "core:testing"
 the_bot_plays_every_puzzle_without_breaking_a_rule :: proc(t: ^testing.T) {
 	report := play_catalog()
 	log.infof(
-		"bot: %d puzzles, %d states, %d moves checked",
+		"bot: %d puzzles, %d states, %d moves checked, %d played by HINT",
 		len(features.PUZZLES),
 		report.states,
 		report.transitions,
+		report.hints,
 	)
 	for count, kind in report.kinds {
 		if count > 0 { log.infof("bot:   %v × %d", kind, count) }
@@ -76,4 +77,84 @@ given_a_logic_puzzle_whose_par_is_wrong_when_the_bot_plays_it_then_it_says_so ::
 		if v.check == .Par { caught = true }
 	}
 	testing.expect(t, caught, "the wrong par is reported")
+}
+
+// ============================================================================
+// Feature: the bot follows the hints on the Transformation screen
+//   Rule: after the recommended line, every ALGEBRA and ARITHMETIC puzzle is
+//         played again by HINT and Apply alone and solved in exactly its par;
+//         the recommended line never beats par.
+// ============================================================================
+
+@(private = "file")
+algebra_report :: proc() -> (report: Report) {
+	report.violations.allocator = context.temp_allocator
+	return
+}
+
+@(private = "file")
+reported :: proc(report: Report, check: Check) -> bool {
+	for v in report.violations {
+		if v.check == check { return true }
+	}
+	return false
+}
+
+@(test)
+given_the_inferred_goal_puzzles_when_the_bot_plays_them_then_hints_solve_each_at_par :: proc(
+	t: ^testing.T,
+) {
+	report := algebra_report()
+	pars := 0
+	for puzzle, i in features.PUZZLES {
+		if features.goal_is_authored(puzzle.category) { continue }
+		play_puzzle(&report, i, 0)
+		pars += puzzle.par
+	}
+	for v in report.violations {
+		testing.expectf(t, false, "%s", format_violation(v))
+	}
+	testing.expect(t, pars > 0, "there are puzzles with a par")
+	testing.expectf(
+		t,
+		report.hints == pars,
+		"%d moves by HINT, the pars add up to %d",
+		report.hints,
+		pars,
+	)
+}
+
+@(test)
+given_a_puzzle_where_hints_beat_the_recommender_when_the_bot_plays_it_then_both_lines_pass :: proc(
+	t: ^testing.T,
+) {
+	// The recommended line takes 5 moves, the hints 4: par is the hints'.
+	puzzle := features.puzzles_in(.Algebra)[0]
+	puzzle.start, puzzle.par = "2(x + 1) + 1 = 3x + 1", 4
+	report := algebra_report()
+	play_algebra(&report, puzzle, 0)
+	for v in report.violations {
+		testing.expectf(t, false, "%s", format_violation(v))
+	}
+	testing.expect_value(t, report.hints, 4)
+
+	// Control: par 5 (the recommender's length) is not what the hints take.
+	puzzle.par = 5
+	report = algebra_report()
+	play_algebra(&report, puzzle, 0)
+	testing.expect(t, reported(report, .Par), "par 5 is reported")
+}
+
+@(test)
+given_an_algebra_puzzle_whose_par_is_wrong_when_the_bot_plays_it_then_it_says_so :: proc(
+	t: ^testing.T,
+) {
+	// Control: the oracles can fail. A par one off either way is caught.
+	for delta in ([?]int{1, -1}) {
+		wrong := features.puzzles_in(.Algebra)[0]
+		wrong.par += delta
+		report := algebra_report()
+		play_algebra(&report, wrong, 0)
+		testing.expectf(t, reported(report, .Par), "par %+d is reported", delta)
+	}
 }

@@ -51,8 +51,8 @@ Check :: enum {
 	Filter, // a category tab lists only that category's moves
 	Solved_State, // a solved puzzle offers no move and rejects Apply
 	Selection, // LOGIC: a tile selects the part it names; clicking it again, the whole formula
-	Hint, // LOGIC: HINT selects the solver's next move without applying it
-	Par, // LOGIC: following the hints solves the puzzle in exactly its par
+	Hint, // HINT selects the solver's next move (and its tile) without applying it
+	Par, // following the hints solves the puzzle in exactly its par, and no line beats it
 }
 
 Violation :: struct {
@@ -68,6 +68,7 @@ Report :: struct {
 	states:      int, // distinct formulas checked
 	kinds:       [algebra.Move_Kind]int, // transitions per move kind
 	rules:       [logic.Rule]int, // LOGIC transitions per law
+	hints:       int, // moves played through HINT and Apply, on either screen
 }
 
 // The screen a watcher is shown: Transformation, or LOGIC.
@@ -758,6 +759,164 @@ bot_play_recommended :: proc(
 	return action, true
 }
 
+// Plays the hinted move the way a player would: HINT, then Apply. Checks that
+// HINT picks the solver's move and the tile workspace_hint names, that the
+// tile lists the move when clicked by hand, that nothing is applied, and that
+// the card is in view. Returns the move's action.
+@(private = "file")
+bot_play_hint :: proc(
+	run: ^Run,
+	s: ^features.Gameplay_State,
+	path: string,
+) -> (
+	action: string,
+	ok: bool,
+) {
+	current := features.workspace_current(&s.workspace)
+	hint, tile, has_hint := features.workspace_hint(&s.workspace)
+	if !has_hint {
+		bot_fail(run, path, .Solvable, "no hint from %q", bot_text(current))
+		return
+	}
+	label := algebra.describe_move(current, hint).action
+	action = strings.clone(algebra.label_str(&label), context.temp_allocator)
+	if tile < 0 || tile >= s.tile_node_count {
+		bot_fail(run, path, .Hint, "the hinted %q names tile %d, not on screen", action, tile)
+		return
+	}
+
+	// A player can pick it by hand too: clicking that tile lists it.
+	g_quiet += 1
+	scoped := new_clone(s^, context.temp_allocator)
+	_ = bot_click(scoped, scoped.tile_nodes[tile])
+	listed := false
+	for m in scoped.workspace.moves.items[:scoped.workspace.moves.count] {
+		if m == hint { listed = true }
+	}
+	g_quiet -= 1
+	if !listed {
+		bot_fail(
+			run,
+			path,
+			.Hint,
+			"tile %d of %q does not list the hinted %q",
+			tile,
+			bot_text(current),
+			action,
+		)
+		return
+	}
+
+	// HINT selects that tile and move, applying nothing.
+	bot_status(bot_join(path, action), false)
+	played := new_clone(s^, context.temp_allocator)
+	step := features.workspace_step(&played.workspace)
+	_ = bot_click(played, played.hint_node)
+	w := &played.workspace
+	if w.selected_move < 0 ||
+	   w.selected_move >= w.moves.count ||
+	   w.moves.items[w.selected_move] != hint {
+		bot_fail(run, path, .Hint, "HINT did not select the hinted %q", action)
+		return
+	}
+	if features.workspace_step(w) != step {
+		bot_fail(run, path, .Hint, "HINT applied a move")
+		return
+	}
+	token := played.tokens.items[tile]
+	on_tile := false
+	if token.term != algebra.NO_EXPR {
+		term, has_term := w.selection.?
+		on_tile = has_term && term == token.term
+	} else {
+		on_tile = w.selected_op == tile
+	}
+	if !on_tile {
+		bot_fail(run, path, .Hint, "HINT did not select tile %d for %q", tile, action)
+		return
+	}
+	card := played.tree.nodes[played.move_nodes[w.selected_move]].rect
+	if !shared.contains_point(
+		features.gp_moves_view_rect(played.origin_x),
+		{card.x + card.w / 2, card.y + card.h / 2},
+	) {
+		bot_fail(run, path, .Hint, "HINT picked the %q card but left it out of view", action)
+		return
+	}
+
+	// Checked like any other move, unless exploring already did.
+	key := fmt.tprintf("%s|%v", bot_text(current), hint)
+	if key not_in run.seen {
+		run.seen[key] = true
+		if !bot_check_move(run, played, path) { return }
+	} else {
+		_ = bot_click(played, played.apply_node)
+		if features.workspace_step(w) != step + 1 {
+			bot_fail(run, path, .Apply, "Apply did not commit the hinted %q", action)
+			return
+		}
+		if !bot_settle(played) { return }
+	}
+	run.report.hints += 1
+	s^ = played^
+	return action, true
+}
+
+// Plays the puzzle again from the start, by HINT and Apply only: the hints
+// must solve it in exactly its par, and the recommended line (which took
+// `recommended_steps`) may not beat par. Once solved, HINT changes nothing.
+@(private = "file")
+bot_play_hints :: proc(run: ^Run, recommended_steps: int) {
+	puzzle := run.puzzle
+	s := new(features.Gameplay_State)
+	defer free(s)
+	defer g_last_shown = nil // runs first: the watcher never sees `s` freed
+	s^ = features.init_gameplay(&run.ctx, puzzle, features.run_info_for({}))
+	if s.workspace.entry_count == 0 { return } 	// play_algebra already said so
+
+	path := "HINT"
+	bot_status(path, false)
+	bot_show(s)
+	for _ in 0 ..< features.MAX_HISTORY - 1 {
+		if features.workspace_solved(&s.workspace) || bot_stopped() { break }
+		action, ok := bot_play_hint(run, s, path)
+		if !ok { break }
+		path = bot_join(path, action)
+	}
+	if bot_stopped() { return }
+
+	if !features.workspace_solved(&s.workspace) {
+		bot_fail(
+			run,
+			path,
+			.Solvable,
+			"the hints are stuck at %q, goal %q",
+			bot_current_text(s),
+			run.target,
+		)
+		return
+	}
+	step := features.workspace_step(&s.workspace)
+	if step != puzzle.par {
+		bot_fail(run, path, .Par, "the hints took %d moves, par is %d", step, puzzle.par)
+	}
+	if recommended_steps < puzzle.par {
+		bot_fail(
+			run,
+			path,
+			.Par,
+			"the recommended line took %d moves, fewer than par %d",
+			recommended_steps,
+			puzzle.par,
+		)
+	}
+	_ = bot_click(s, s.hint_node)
+	w := &s.workspace
+	if features.workspace_step(w) != step || w.selection != nil || w.selected_op != -1 {
+		bot_fail(run, path, .Solved_State, "HINT changed a solved puzzle")
+	}
+}
+
 // Plays puzzle `index` to the end, checking every oracle along the way. Headed
 // mode passes its own `ctx` (real fonts and text measuring) and its own depth.
 play_puzzle :: proc(
@@ -766,7 +925,18 @@ play_puzzle :: proc(
 	depth := BOT_EXPLORE_DEPTH,
 	ctx: Maybe(features.Context) = nil,
 ) {
-	puzzle := features.PUZZLES[index]
+	play_algebra(report, features.PUZZLES[index], depth, ctx)
+}
+
+// Plays `puzzle`, which need not be in the catalog (tests pass edited copies):
+// along the recommended moves, exploring `depth` moves off the line at every
+// state, then again along the hints.
+play_algebra :: proc(
+	report: ^Report,
+	puzzle: features.Puzzle,
+	depth := BOT_EXPLORE_DEPTH,
+	ctx: Maybe(features.Context) = nil,
+) {
 	run := Run {
 		report = report,
 		ctx    = ctx.? or_else bot_context(),
@@ -823,6 +993,7 @@ play_puzzle :: proc(
 	if g_watcher != nil {
 		for _ in 0 ..< 60 { bot_tick(s, BOT_FRAME) }
 	}
+	bot_play_hints(&run, step)
 }
 
 // Plays catalog puzzle `index` on the screen it opens: the Transformation

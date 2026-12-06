@@ -168,21 +168,6 @@ Function_Kind :: enum {
 	Square,
 }
 
-// A request chosen by the player. Value-typed and comparable with ==.
-// Accepted kinds: Add_To_Both, Subtract_From_Both, Multiply_Both, Divide_Both,
-// Apply_Function. Other Move_Kinds are step moves and yield .Not_Applicable.
-Transformation :: struct {
-	kind:     Move_Kind,
-	operand:  Term, // Add / Subtract / Multiply / Divide (constants: has_var == false)
-	function: Function_Kind, // Apply_Function
-}
-
-Transform_Result :: struct {
-	equation:    Equation, // identical to the input whenever error != .None
-	equivalence: Equivalence, // meaningful only when error == .None
-	error:       Move_Error,
-}
-
 // An expression with no "=". ASSUMPTION: reuses the Equation node arena; the root
 // lives in `eq.lhs` and `eq.rhs` stays NO_EXPR.
 Expression :: struct {

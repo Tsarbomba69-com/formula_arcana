@@ -490,6 +490,7 @@ logic_play_hint :: proc(
 		}
 		if !logic_settle(played) { return }
 	}
+	run.report.hints += 1
 	s^ = played^
 	return name, true
 }

@@ -3,9 +3,15 @@ package core
 import "../shared"
 import "core:testing"
 
+// Per thread: the test runner runs tests in parallel, and both border tests
+// reset and count these.
+@(thread_local)
 outline_calls: int
+@(thread_local)
 last_outline_rect: shared.Rect
+@(thread_local)
 last_outline_width: f32
+@(thread_local)
 last_outline_color: shared.Color
 
 test_measure :: proc(text: string, font_size: i32, font_id: shared.Font_Id) -> f32 {

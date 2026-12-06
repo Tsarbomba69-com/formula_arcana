@@ -7,7 +7,7 @@
 
 Formula Arcana is an Odin game application using Raylib for its window and drawing backend. A stable host process owns the window, platform services, renderer, event polling, and frame loop. Game logic is loaded from a dynamically linked module and can be replaced during development without restarting the host.
 
-The current codebase contains an interactive main menu, a puzzle-selection flow, and a playable equation-transformation screen backed by a standalone algebra engine. Archives is a placeholder; Settings currently offers only the cursor choice. The algebra package still contains explicit stubs for player-chosen transformations; see [Current implementation status](#current-implementation-status).
+The current codebase contains an interactive main menu, a puzzle-selection flow, and two gameplay screens: the Transformation screen for ALGEBRA and ARITHMETIC puzzles, backed by the algebra engine, and the LOGIC screen, backed by a separate propositional-logic engine. Both show the puzzle's par and offer a HINT from their engine's solver. A testing bot plays every puzzle through real input. Archives is a placeholder; Settings currently offers only the cursor choice. Player-chosen transformations exist only as algebra types; see [Current implementation status](#current-implementation-status).
 
 ## Quick orientation
 
@@ -15,13 +15,15 @@ The current codebase contains an interactive main menu, a puzzle-selection flow,
 | --- | --- | --- |
 | Host process and frame loop | `src/main.odin` | Window lifetime, host services, event translation, update/draw calls, reload polling |
 | Module implementation | `src/game_module/module.odin` | Module state, screen composition, ABI callbacks, snapshot serialization |
-| Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, gameplay screen and animations |
-| Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, rewriting, equivalence, shortest-solution search |
+| Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, the two gameplay screens and their animations, par and hints |
+| Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, the moves each tile offers, rewriting, equivalence, shortest-solution search |
+| Logic engine | `src/logic/` | Propositional formulas: parsing, printing, truth tables, laws as moves, formula tiles, shortest-solution search |
+| Testing bot | `src/bot/` | Plays every puzzle through gameplay input and checks general rules on every move; `headed/` watches it in a window |
 | Reusable application/UI foundations | `src/core/` | Events, navigation, configuration/progress values, UI tree and drawing |
 | ABI and reload loader | `src/hot_reload/` | ABI declarations, dynamic library lifecycle, source watcher |
 | Raylib integration | `src/platform/` | Window, renderer, texture and font managers |
 | Backend-neutral contracts | `src/shared/` | Renderer, geometry, input and resource-ID values |
-| Build and tests | `build.sh` | Format, build, module, run, test, and clean commands (tests: `core`, `features`, `algebra`) |
+| Build and tests | `build.sh` | Format, build, module, run, test, bot, and clean commands (see [Build and test commands](#build-and-test-commands)) |
 | Reload design details | `docs/hot-reload.md` | Detailed ABI, transaction, snapshot, and failure-handling notes |
 
 ## Runtime and frame flow
@@ -57,7 +59,8 @@ src/
 ├── core/                     # UI foundations, navigation, events, config/progress
 ├── features/                 # Screen flow and game-facing feature code
 ├── algebra/                  # Equation engine (no UI, no host dependencies)
-├── logic/                    # Propositional-logic engine for LOGIC (not yet used by the game)
+├── logic/                    # Propositional-logic engine behind the LOGIC screen
+├── bot/                      # Testing bot (headless tests; headed/ shows it in a window)
 ├── hot_reload/               # ABI, loader, and development source watcher
 ├── platform/                 # Raylib window, renderer, texture/font managers
 └── shared/                   # Backend-neutral contracts and value types
@@ -77,18 +80,31 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 `screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen; `settings.odin` implements the settings screen (currently the cursor picker). Archives is a placeholder screen in `screens.odin`.
 
-The gameplay screen is split by concern:
+The Transformation screen (ALGEBRA and ARITHMETIC) is split by concern:
 
 | File | Responsibility |
 | --- | --- |
-| `workspace.odin` | Puzzle session: start formula (equation or expression) and its engine-inferred target, move history, term/operator selection, valid moves for the current scope, undo/restart |
-| `gameplay_state.odin` | Screen state, input handling, apply/undo/restart |
-| `gameplay_view.odin` | Drawing panels, formula tiles, preview, and history |
+| `workspace.odin` | Puzzle session: start formula (equation or expression) and its engine-inferred target, par, move history, term/operator selection, valid moves for the current scope, hints (`workspace_hint`, `workspace_take_hint`), undo/restart |
+| `gameplay_state.odin` | Screen state, input handling, apply/undo/restart/hint |
+| `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, STEP and PAR; the frame (header, stats, pause veil) both screens share |
 | `gameplay_animation.odin` | Animation payload types, playback (forward/rewind) timing, and the per-move preparers |
 | `gameplay_animation_view.odin` | Drawing each animation payload and the rewind overlay |
-| `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category) and the HUD run info derived from progress |
-| `gameplay_layout.odin` | Fixed panel and formula-tile geometry |
+| `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category, each with its par), `ALGEBRA_MAX_MOVES`, and the HUD run info derived from progress |
+| `gameplay_layout.odin` | Fixed panel and formula-tile geometry, shared by both screens (including the HINT button and scrolling a card into view) |
 | `hud.odin` | Round, score, streak, and clock formatting |
+| `math_text.odin` | Stacked fractions in formula text |
+
+The LOGIC screen reuses the same frame and panel geometry:
+
+| File | Responsibility |
+| --- | --- |
+| `logic_workspace.odin` | LOGIC puzzle session: authored start and goal, par, selection (always the whole formula or a part), moves for the selection, hints, undo/restart, a tile cap |
+| `logic_gameplay.odin` | Screen state, input, apply/undo/restart/hint, layout |
+| `logic_gameplay_view.odin` | Drawing the LOGIC panels, tiles and move animations |
+| `logic_animation.odin` | Move, undo and restart animations as pure data (`logic_animation_frame`) |
+| `logic_puzzles.odin` | Parsing a LOGIC puzzle and its move cap (`LOGIC_MAX_MOVES`) |
+
+`screens.odin` sends a puzzle whose category authors its goal (`goal_is_authored`, LOGIC) to the LOGIC screen and every other puzzle to the Transformation screen.
 
 Applying a move starts a short, non-interactive formula animation whose payload depends on the move kind. `gameplay_move_animation` picks the preparer; every preparer has the shape `(source, result, move) -> (payload, duration, ok)` and builds its payload from the source and result token lists. Drawing is in `gameplay_animation_view.odin`. Undo replays the same animation backwards (`Gameplay_Playback.Rewind`), so every move animation is reversible without extra code:
 
@@ -106,9 +122,19 @@ Keep screen-specific state and behavior together in this package. A domain conce
 
 ### Algebra: `src/algebra/`
 
-The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`) and lists every move a player can make (`player_moves`); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
+The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`), says what the screen lists for each tile (`tile_moves`), and lists every move a player can make (`player_moves`, the union over tiles); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
+
+`solve` searches exactly `player_moves`, so par and hints never rely on a move the screen doesn't offer; a features test checks that selecting each tile lists exactly `tile_moves`.
 
 Balance moves return a simplified result but deliberately keep the operation explicit when simplifying would finish the solve in the same step.
+
+### Logic: `src/logic/`
+
+The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
+
+### Testing bot: `src/bot/`
+
+The bot plays every catalog puzzle through gameplay input only (clicks, keys, frame ticks) against a capture renderer, on the screen the puzzle opens. It follows the recommended moves (LOGIC: the hints), explores every move a tile offers a few moves off that line, and on the Transformation screen replays each puzzle by HINT and Apply alone. Every move is checked against general rules (`Check` in [bot.odin](../src/bot/bot.odin)); [logic_bot.odin](../src/bot/logic_bot.odin) plays LOGIC. `headed/` runs the same bot in a window.
 
 ### Core: `src/core/`
 
@@ -134,8 +160,9 @@ The game draws its own pointer (`src/features/cursor.odin`): a sprite from `asse
 
 The current practical dependency boundaries are:
 
-- `features` depends on `core`, `shared`, and `algebra`, and names algebra symbols fully qualified (`algebra.Equation`, `algebra.apply_move`).
-- `algebra` depends only on Odin's standard library.
+- `features` depends on `core`, `shared`, `algebra`, and `logic`, and names engine symbols fully qualified (`algebra.Equation`, `logic.apply_move`).
+- `algebra` and `logic` depend only on Odin's standard library, and not on each other.
+- `bot` depends on `features`, `algebra`, `logic`, `core`, and `shared`; nothing depends on it.
 - `core` uses `shared` values and renderer contracts where needed.
 - `platform` implements shared renderer/resource behavior using Raylib.
 - `game_module` composes `core`, `features`, `shared`, and the ABI definitions.
@@ -175,14 +202,16 @@ flowchart TB
     subgraph GuestModule ["RELOADABLE GAME MODULE (Dynamic Library — Swappable)"]
         direction TB
         GameMod["<b>src/game_module/module.odin</b><br/>Module Lifecycle, Game_State, Snapshot Serialization"]:::module
-        Features["<b>src/features/</b><br/>Screens (Menu, Puzzle Select, Gameplay)"]:::module
+        Features["<b>src/features/</b><br/>Screens (Menu, Puzzle Select, Transformation, LOGIC)"]:::module
         Algebra["<b>src/algebra/</b><br/>Equation Engine (Parse, Moves, Rewrite, Solve)"]:::module
+        Logic["<b>src/logic/</b><br/>Logic Engine (Parse, Laws, Tiles, Solve)"]:::module
         Core["<b>src/core/</b><br/>UI Tree/Layout, Bounded Event Channel, Navigation, Config"]:::module
 
         GameMod --> Features
         GameMod --> Core
         Features --> Core
         Features --> Algebra
+        Features --> Logic
     end
 
     %% Foundation: Backend-Neutral Contracts
@@ -207,7 +236,9 @@ flowchart TB
 | Change | Likely location | Guideline |
 | --- | --- | --- |
 | New screen or screen-specific rules | `src/features/` | Keep its state, update, and drawing logic with the feature/screen flow. |
-| Equation rules, new move kinds, parsing or printing | `src/algebra/` | Keep it UI-free; expose results as values the gameplay screen can display. |
+| Equation rules, new move kinds, parsing or printing | `src/algebra/` | Keep it UI-free; expose results as values the gameplay screen can display. A move a tile should offer belongs in `tile_moves`' sources, or the solver won't use it. |
+| Logic laws, formula syntax | `src/logic/` | Keep it UI-free and independent of `algebra`. |
+| New puzzle | `PUZZLES` in `src/features/puzzles.odin` | State its par; the tests check it against the solver, and the bot plays it. |
 | New move animation | `src/features/gameplay_animation.odin` + `gameplay_animation_view.odin` | Add a payload to `Gameplay_Animation_Payload`, a `gameplay_prepare_*` with the common shape, a case in `gameplay_move_animation`, and a draw proc. |
 | Generic UI tree/layout behavior reused by screens | `src/core/` | Keep reusable UI foundations independent of a particular screen. |
 | Raylib window, drawing, or resource-manager implementation | `src/platform/` | Keep backend-specific calls at the platform edge. |
@@ -231,7 +262,7 @@ The host/module boundary is a C ABI boundary, not an ordinary Odin package inter
 
 ### Snapshot format currently implemented
 
-The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is three `u32` words (12 bytes): a module state version, a screen-category value, and the cursor style. Version 1 preserves the active screen category and cursor style only; a snapshot from before the cursor existed stops after 8 bytes and the cursor falls back to its default. Focus, pending settings, and other screen-local state are recreated from defaults.
+The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is three `u32` words (12 bytes): a module state version, a screen-category value, and the cursor style. Version 1 preserves the active screen category and cursor style only (the LOGIC screen is saved as puzzle selection, since no puzzle index is kept); a snapshot from before the cursor existed stops after 8 bytes and the cursor falls back to its default. Focus, pending settings, and other screen-local state are recreated from defaults.
 
 The host queries the required size, allocates a host-owned buffer, asks the module to write it, and verifies the byte count. The loader rejects snapshot creation failures and snapshots larger than 16 MiB. The module currently initializes to the main menu if the snapshot is absent, shorter than 8 bytes, or has an unrecognized version; it does not implement a general migration system. Update this document and tests if the format or fallback behavior changes.
 
@@ -265,15 +296,20 @@ The loader's rollback guarantee concerns which module remains active. It does no
 - Module update/draw calls and flat event translation are wired through the ABI.
 - Development watcher builds a candidate and the loader validates and activates it while retaining the previous module on reported pre-activation failures.
 - Main menu, puzzle-selection flow, core UI foundations, and package tests exist.
-- Gameplay screen: term and operator selection, recommended and contextual moves with previews, apply/undo/restart, transformation history, clock/pause, solved-state detection, and per-move formula animations.
-- Algebra engine: parsing, tokenizing, Distribute, Combine constants/like terms, Add/Subtract to both sides, Divide both sides, Commute, equivalence metadata, and a shortest-solution solver.
+- Transformation screen: term and operator selection, recommended and contextual moves with previews, category tabs, apply/undo/restart, transformation history, clock/pause, solved-state detection, per-move formula animations, PAR, and HINT.
+- LOGIC screen: formula tiles that select a subformula, law cards, apply/undo/restart with move, rewind and restart animations, history, clock/pause, PAR, and HINT.
+- Algebra engine: parsing, tokenizing, Distribute, Combine constants/like terms, Multiply constants, Add/Subtract to both sides, Divide/Multiply both sides, Swap sides, Commute, equivalence metadata, and a shortest-solution solver over the moves the screen offers.
+- Logic engine: parsing and printing, truth-table equivalence, fourteen laws as moves, formula tiles, and a shortest-solution solver.
+- Testing bot: plays every puzzle on its screen through input, including a replay by HINT that checks par.
 
 ### Partial or placeholder
 
 - Level Select is implemented as a puzzle-selection screen, but should not be read as a complete campaign/progression system.
 - Archives renders a placeholder and returns to the menu. Settings offers only the cursor style, and the choice is not saved to disk: it lasts for the session and survives hot reload through the module snapshot. Audio and graphics settings are not wired through the screen.
-- Player-chosen transformations (`apply_transformation`, `transformation_title`, `equivalence_name`, `equivalence_warning`, `move_error_message` in `src/algebra/rewrite.odin`) are still `unimplemented()` stubs; their tests are commented out. Gameplay currently only offers moves from the recommender plus contextual balance/commute moves.
-- Snapshot persistence currently covers only the screen category, not full screen state or game progress.
+- Player-chosen transformations exist only as types (`Transformation`, `Transform_Result`, `Function_Kind`, `Substitution` in `src/algebra/types.odin`); no procedure uses them yet. Gameplay offers only what tiles list: the recommender's moves plus contextual balance, commute, and swap-sides moves. `Apply_Function` and `Associate` are move kinds nothing offers.
+- LOGIC tiles are mouse-only; there is no keyboard tile selection yet.
+- Par is shown, but nothing scores against it.
+- Snapshot persistence currently covers only the screen category and cursor style, not full screen state or game progress.
 - Texture/font manager lifetime is host-wide, and the current ABI has no module-facing resource-release callback.
 
 ### Current limits
@@ -293,10 +329,11 @@ Run from the repository root:
 ./build.sh build release
 ./build.sh run            # debug by default
 ./build.sh test
+./build.sh bot            # watch the testing bot play (--help for options)
 ./build.sh clean
 ```
 
-`./build.sh test` runs tests under `src/core`, `src/features`, `src/algebra`, `src/hot_reload`, and `src/bot`. The bot (`src/bot`) plays every catalog puzzle through gameplay input against a capture renderer and checks general rules on every move (see `Check` in [bot.odin](../src/bot/bot.odin)); a failure prints the rule, the puzzle and the moves that led there. `./build.sh bot` runs the same bot headed, in a window ([src/bot/headed](../src/bot/headed/main.odin)): it plays in real time with a visible cursor and flashes (and pauses on) each violation, for judging animations by eye. `--cursor NAME` draws its pointer with one of the game's cursor sprites, and `--cycle-cursors [S]` switches sprite every S seconds, for comparing cursor styles in play; `./build.sh test` only checks that it compiles. The build script's test target does not currently list the host, platform, or reload transaction as test targets. Reload behavior therefore also needs runtime/manual validation.
+`./build.sh test` runs the test suites of `src/core`, `src/features`, `src/algebra`, `src/logic`, `src/hot_reload` (ABI layout), `src/bot`, and `src/game_module`, checks that the headed bot compiles, and checks that the host compiles in both debug and release modes. The bot (`src/bot`) plays every catalog puzzle through gameplay input against a capture renderer and checks general rules on every move (see `Check` in [bot.odin](../src/bot/bot.odin)); a failure prints the rule, the puzzle and the moves that led there. `./build.sh bot` runs the same bot headed, in a window ([src/bot/headed](../src/bot/headed/main.odin)): it plays in real time with a visible cursor and flashes (and pauses on) each violation, for judging animations by eye. `--cursor NAME` draws its pointer with one of the game's cursor sprites, and `--cycle-cursors [S]` switches sprite every S seconds, for comparing cursor styles in play; `./build.sh test` only checks that it compiles. The platform layer and the reload transaction have no tests, so reload behavior also needs runtime/manual validation.
 
 ## Maintaining this document
 
