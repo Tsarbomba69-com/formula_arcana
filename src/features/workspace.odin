@@ -31,6 +31,7 @@ Workspace :: struct {
 	moves:         algebra.Move_List, // valid moves for the current scope and filter
 	selected_move: int, // index into `moves`
 	filter:        Maybe(Category), // nil == every category's moves
+	recommended:   Maybe(algebra.Move), // the first move of the unfiltered list; nil when none
 	par:           int, // the puzzle's par ("PAR 4"); 0 when unknown
 }
 
@@ -91,12 +92,12 @@ workspace_preview :: proc(w: ^Workspace) -> (result: algebra.Equation, ok: bool)
 }
 
 // A move is "recommended" when it is the first move of the UNFILTERED list,
-// so the badge survives narrowing the scope to a single term.
+// so the badge survives narrowing the scope to a single term. Kept by
+// workspace_refresh, so asking per card per frame costs nothing.
 workspace_is_recommended :: proc(w: ^Workspace, index: int) -> bool {
 	if index < 0 || index >= w.moves.count { return false }
-	unfiltered := algebra.valid_moves(workspace_current(w))
-	if unfiltered.count == 0 { return false }
-	return w.moves.items[index] == unfiltered.items[0]
+	recommended, ok := w.recommended.?
+	return ok && w.moves.items[index] == recommended
 }
 
 // ---- Selection (preview only) ----------------------------------------------------
@@ -290,6 +291,10 @@ workspace_scope_moves :: proc(w: ^Workspace) -> (moves: algebra.Move_List) {
 // Recomputes the move list for the current formula, scope and filter.
 @(private = "file")
 workspace_refresh :: proc(w: ^Workspace) {
+	w.recommended = nil
+	if unfiltered := algebra.valid_moves(workspace_current(w)); unfiltered.count > 0 {
+		w.recommended = unfiltered.items[0]
+	}
 	w.moves = {}
 	all := workspace_scope_moves(w)
 	filter, filtered := w.filter.?

@@ -987,3 +987,86 @@ given_a_puzzle_where_the_recommender_is_not_shortest_when_played_by_hints_then_h
 	testing.expect(t, workspace_solved(&w), "solved by hints")
 	testing.expect_value(t, workspace_step(&w), 4)
 }
+
+// ============================================================================
+// Feature: the RECOMMENDED badge
+//   Rule: the recommended move is the first of the UNFILTERED list for the
+//         current formula. The workspace keeps it, worked out on every
+//         refresh, so drawing a card's badge asks the engine nothing.
+// ============================================================================
+
+// What the badge means, from the engine directly.
+@(private = "file")
+recommended_by_engine :: proc(w: ^Workspace) -> Maybe(algebra.Move) {
+	unfiltered := algebra.valid_moves(workspace_current(w))
+	if unfiltered.count == 0 { return nil }
+	return unfiltered.items[0]
+}
+
+@(private = "file")
+expect_badge_in_step :: proc(t: ^testing.T, w: ^Workspace, what: string) -> bool {
+	want := recommended_by_engine(w)
+	if !testing.expectf(
+		t,
+		w.recommended == want,
+		"after %s: keeps %v, the engine says %v",
+		what,
+		w.recommended,
+		want,
+	) {
+		return false
+	}
+	for i in 0 ..< w.moves.count {
+		badge := want != nil && w.moves.items[i] == want.?
+		if !testing.expectf(
+			t,
+			workspace_is_recommended(w, i) == badge,
+			"after %s: card %d's badge",
+			what,
+			i,
+		) {
+			return false
+		}
+	}
+	return testing.expect(t, !workspace_is_recommended(w, w.moves.count), "no badge out of range")
+}
+
+@(test)
+given_any_play_when_the_cards_are_drawn_then_the_badge_follows_the_engine :: proc(t: ^testing.T) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		w, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form, puzzle.par)
+		if !testing.expect_value(t, err, Workspace_Error.None) { return }
+		if !expect_badge_in_step(t, &w, "opening") { return }
+		seed := u32(len(puzzle.start))
+		for step in 0 ..< 40 {
+			seed = seed * 1664525 + 1013904223
+			roll := int(seed >> 8)
+			tokens := algebra.tokenize(workspace_current(&w))
+			what: string
+			switch roll % 7 {
+			case 0:
+				what = "selecting a term"
+				if tokens.count >
+				   0 { workspace_toggle_term(&w, tokens.items[roll % tokens.count].term) }
+			case 1:
+				what = "selecting an operator"
+				if tokens.count > 0 { workspace_toggle_op(&w, roll % tokens.count) }
+			case 2:
+				what = "filtering"
+				categories := [?]Maybe(Category){nil, .Algebra, .Arithmetic, .Logic}
+				workspace_set_filter(&w, categories[roll % len(categories)])
+			case 3, 4:
+				what = "applying the hint"
+				if workspace_take_hint(&w) { _ = workspace_apply(&w) }
+			case 5:
+				what = "undoing"
+				_ = workspace_undo(&w)
+			case 6:
+				what = step % 3 == 0 ? "restarting" : "stepping the selection"
+				if step % 3 == 0 { workspace_restart(&w) } else { workspace_step_selection(&w, 1) }
+			}
+			if !expect_badge_in_step(t, &w, what) { return }
+		}
+	}
+}

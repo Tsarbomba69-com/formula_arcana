@@ -51,7 +51,7 @@ Equation :: struct {
 	overflow: bool, // the pool was too small while building
 }
 
-Side :: enum {
+Side :: enum u8 {
 	Left,
 	Right,
 }
@@ -63,12 +63,44 @@ Label :: struct {
 	len:  int,
 }
 
-label_set :: proc(l: ^Label, s: string) {
+// A tile's text: at most a fraction of two 19-digit magnitudes
+// ("9223372036854775807/9223372036854775806", 39 bytes; Rational refuses
+// min(i64)), a letter, or an operator.
+TOKEN_TEXT_CAP :: 40
+
+Token_Text :: struct {
+	data: [TOKEN_TEXT_CAP]u8,
+	len:  u8,
+}
+
+// Sets either text, clipped to its capacity.
+label_set :: proc {
+	label_set_label,
+	label_set_token_text,
+}
+
+// Either text as a string, borrowing its storage.
+label_str :: proc {
+	label_str_label,
+	label_str_token_text,
+}
+
+label_set_label :: proc(l: ^Label, s: string) {
 	l.len = min(len(s), LABEL_CAP)
 	copy(l.data[:l.len], s[:l.len])
 }
 
-label_str :: proc(l: ^Label) -> string {
+label_str_label :: proc(l: ^Label) -> string {
+	return string(l.data[:l.len])
+}
+
+label_set_token_text :: proc(l: ^Token_Text, s: string) {
+	n := min(len(s), TOKEN_TEXT_CAP)
+	copy(l.data[:n], s[:n])
+	l.len = u8(n)
+}
+
+label_str_token_text :: proc(l: ^Token_Text) -> string {
 	return string(l.data[:l.len])
 }
 
@@ -83,18 +115,19 @@ Parse_Error :: enum {
 	Division_By_Zero, // a fraction literal with denominator 0: "7/0"
 	Unsupported_Division, // any '/' that is not NUMBER '/' NUMBER: "x/2", "7/2/3"
 }
-Token_Kind :: enum {
+Token_Kind :: enum u8 {
 	Constant, // 3, 4, 17
 	Variable, // x
 	Operator, // + − = ×
 	Paren, // ( )
 }
 
+// 56 bytes: the term first, then the byte-sized fields, so nothing pads.
 Token :: struct {
-	kind: Token_Kind,
-	text: Label,
 	term: Expr_Id, // additive term this tile belongs to; NO_EXPR for operators
+	kind: Token_Kind,
 	side: Side,
+	text: Token_Text,
 }
 
 Token_List :: struct {

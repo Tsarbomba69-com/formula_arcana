@@ -87,3 +87,46 @@ given_spaces_around_the_slash_when_lexed_then_the_kinds_are_unchanged :: proc(t:
 		testing.expect_value(t, tokens.items[i].kind, want_kind[i])
 	}
 }
+
+// ============================================================================
+// Feature: tokens are small
+//   Rule: a token holds the longest text a tile can show (a fraction of two
+//         19-digit magnitudes; Rational refuses min(i64)), and no more.
+// ============================================================================
+
+@(test)
+given_the_longest_constants_when_tokenized_then_their_text_is_whole :: proc(t: ^testing.T) {
+	big := max(i64)
+	widest, ok := make_rational(big, big - 1)
+	if !testing.expect(t, ok, "max(i64)/(max(i64) − 1) is a rational") { return }
+	cases := [?]struct {
+		value: Rational,
+		text:  string,
+	} {
+		{widest, "9223372036854775807/9223372036854775806"},
+		{whole_rational(big), "9223372036854775807"},
+	}
+	for c in cases {
+		eq := parse_ok(t, "x = 5")
+		for i in 0 ..< eq.count {
+			if n, is_num := eq.nodes[i].(Num); is_num && n.value == whole_rational(5) {
+				eq.nodes[i] = Num{c.value}
+			}
+		}
+		tokens := tokenize(eq)
+		if !testing.expect_value(t, tokens.count, 3) { return }
+		testing.expect_value(t, label_str(&tokens.items[2].text), c.text)
+	}
+	testing.expect(t, len(cases[0].text) <= TOKEN_TEXT_CAP, "the widest text fits")
+}
+
+@(test)
+given_a_token_when_measured_then_it_takes_at_most_56_bytes :: proc(t: ^testing.T) {
+	testing.expectf(t, size_of(Token) <= 56, "a token takes %d bytes", size_of(Token))
+	testing.expectf(
+		t,
+		size_of(Token_List) <= MAX_TOKENS * 56 + 8,
+		"a token list takes %d bytes",
+		size_of(Token_List),
+	)
+}

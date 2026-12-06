@@ -28,9 +28,26 @@ expect_equation :: proc(t: ^testing.T, eq: Equation, want: string, loc := #calle
 }
 
 @(private = "package")
-expect_label :: proc(t: ^testing.T, label: Label, want: string, loc := #caller_location) {
+expect_label :: proc {
+	expect_label_label,
+	expect_label_token_text,
+}
+
+@(private = "package")
+expect_label_label :: proc(t: ^testing.T, label: Label, want: string, loc := #caller_location) {
 	label := label
 	testing.expect_value(t, label_str(&label), want, loc)
+}
+
+@(private = "package")
+expect_label_token_text :: proc(
+	t: ^testing.T,
+	text: Token_Text,
+	want: string,
+	loc := #caller_location,
+) {
+	text := text
+	testing.expect_value(t, label_str(&text), want, loc)
 }
 
 @(private = "package")
