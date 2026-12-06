@@ -17,6 +17,14 @@ alg_new :: proc(eq: ^Equation, n: Expr_Node) -> Expr_Id {
 	return Expr_Id(eq.count - 1)
 }
 
+// The letter `eq` uses for its variable; ok == false when it has none.
+variable_name :: proc(eq: Equation) -> (name: u8, ok: bool) {
+	for i in 0 ..< eq.count {
+		if v, is_var := eq.nodes[i].(Var); is_var { return v.name, true }
+	}
+	return 0, false
+}
+
 @(private = "package")
 alg_eq_name :: proc(eq: ^Equation) -> u8 {
 	for i in 0 ..< eq.count {

@@ -117,6 +117,12 @@ given_the_linked_in_module_when_played_through_its_api_then_it_starts_draws_pick
 	}
 	testing.expect(t, !host.cursor_hidden, "System shows the OS cursor again")
 
+	// When: Down from the rune arrow (fourth column) reaches the variable
+	// themes, and Confirm picks the fourth one.
+	send(api, raw, key(hot_reload.KEY_DOWN), key(hot_reload.KEY_CONFIRM))
+	// Then: the config takes the theme at once, for the next puzzle opened.
+	testing.expect_value(t, state.ctx.config.variables, core.Variable_Theme.Scrolls)
+
 	// When: the state is snapshotted and a new instance starts from it.
 	size: u64
 	testing.expect_value(t, api.snapshot(raw, {}, &size), u32(1))
@@ -132,9 +138,25 @@ given_the_linked_in_module_when_played_through_its_api_then_it_starts_draws_pick
 	testing.expect(t, restored != nil, "the module restores from its snapshot")
 	if restored == nil { return }
 	defer api.shutdown(restored)
-	// Then: the screen and cursor come back.
+	// Then: the screen, cursor and variable theme come back.
 	again := (^Game_State)(restored)
 	_, back_on_settings := again.screen.(features.Settings_State)
 	testing.expect(t, back_on_settings, "the snapshot keeps the Settings screen")
 	testing.expect_value(t, again.cursor.style, core.Cursor_Style.System)
+	testing.expect_value(t, again.ctx.config.variables, core.Variable_Theme.Scrolls)
+	if s, ok := again.screen.(features.Settings_State); ok {
+		testing.expect_value(t, s.variables, core.Variable_Theme.Scrolls)
+	}
+
+	// And: a snapshot from before themes (12 bytes) restores with Classic.
+	old := bytes[:12]
+	from_old := api.initialize(&host_api, 1440, 900, {data = raw_data(old), len = 12})
+	if from_old != nil {
+		defer api.shutdown(from_old)
+		testing.expect_value(
+			t,
+			(^Game_State)(from_old).ctx.config.variables,
+			core.Variable_Theme.Classic,
+		)
+	}
 }

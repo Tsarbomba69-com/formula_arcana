@@ -28,9 +28,10 @@ import "core:fmt"
 draw_logic_gameplay :: proc(s: ^Logic_Gameplay_State, ctx: Context) {
 	if s.tree.count == 0 { return }
 	v := Painter {
-		r     = ctx.renderer,
-		scale = ctx.viewport.scale,
-		size  = ctx.viewport.size,
+		r         = ctx.renderer,
+		scale     = ctx.viewport.scale,
+		size      = ctx.viewport.size,
+		variables = &s.variables,
 	}
 	draw_screen_chrome(&v, &s.frame)
 	lg_draw_title(&v, s)

@@ -78,7 +78,7 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 ### Features: `src/features/`
 
-`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen; `settings.odin` implements the settings screen (currently the cursor picker). Archives is a placeholder screen in `screens.odin`.
+`screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen; `settings.odin` implements the settings screen (the cursor and variable-theme pickers). Archives is a placeholder screen in `screens.odin`.
 
 Both puzzle screens are built on a shared frame:
 
@@ -100,7 +100,8 @@ The Transformation screen (ALGEBRA and ARITHMETIC) is split by concern:
 | `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category, each with its par), `ALGEBRA_MAX_MOVES`, and the HUD run info derived from progress |
 | `gameplay_layout.odin` | Fixed panel and formula-tile geometry, shared by both screens (including the HINT button and scrolling a card into view) |
 | `hud.odin` | Round, score, streak, and clock formatting |
-| `math_text.odin` | Stacked fractions in formula text |
+| `math_text.odin` | Stacked fractions in formula text, and `.Icon` pieces that draw a variable as its theme's sprite |
+| `variables.odin` | Variable themes: `VARIABLE_THEMES` (label and six sprite paths per `core.Variable_Theme`), `Variable_Icons` (loaded textures plus the puzzle's letters in alphabetical order), and `variable_icon_at`, which finds a lone lowercase puzzle letter in text. The painter (`Painter.variables`) draws and measures through it |
 
 The LOGIC screen uses the same frame, painter and panel geometry:
 
@@ -168,6 +169,8 @@ Shared defines backend-neutral values and contracts used across package boundari
 ### Cursor
 
 The game draws its own pointer (`src/features/cursor.odin`): a sprite from `assets/cursors/`, drawn by the module after the active screen, while the host hides the OS cursor through the optional `set_cursor_visible` ABI callback. Each style is one `CURSORS` entry (image path, hotspot as a fraction of the image, drawn size in design units) keyed by `core.Cursor_Style`. The default is the quill. The Settings screen picks a style from a button per style, each showing its sprite; the choice applies at once, because the module reads `Settings_State.cursor` after every update (`dispatch` in `module.odin`). **F2** cycles the styles anywhere in-game and briefly shows the style's name, and on the Settings screen the picker follows it. The cursor falls back to the OS cursor when a sprite fails to load, when the style is `System`, or when the host predates the callback. `scripts/make_cursors.py` regenerates the prototype sprites; hand-made PNGs can replace them directly.
+
+Variable themes (`src/features/variables.odin`) replace a puzzle's variable letters with sprites from `assets/variables/<theme>_<1..6>.png`, everywhere formula text is drawn: both gameplay screens, move cards and previews, history, and the puzzle-selection cards. Each puzzle's letters take icons in alphabetical order (ALGEBRA has one variable; LOGIC uses the letters of start and goal together), and each of the six slots is a different object in its own colour. A letter is a variable only when it stands alone: not next to another letter or an apostrophe. `Classic` keeps the letters, and so does any theme whose sprites fail to load or a host without an asset loader (the bot and headless tests). Settings picks the theme from a row of buttons with previews; the module applies `settings_variables` after every update, as it does the cursor. `scripts/make_variable_icons.py` regenerates the sprites from the shape toolkit in `make_cursors.py` (`--preview <png>` writes a contact sheet).
 
 ### Assets and build
 
@@ -279,7 +282,7 @@ The host/module boundary is a C ABI boundary, not an ordinary Odin package inter
 
 ### Snapshot format currently implemented
 
-The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is three `u32` words (12 bytes): a module state version, a screen-category value, and the cursor style. Version 1 preserves the active screen category and cursor style only (the LOGIC screen is saved as puzzle selection, since no puzzle index is kept); a snapshot from before the cursor existed stops after 8 bytes and the cursor falls back to its default. Focus, pending settings, and other screen-local state are recreated from defaults.
+The module snapshot is serialized data, not a raw copy of `Game_State`. The current format is four `u32` words (16 bytes): a module state version, a screen-category value, the cursor style, and the variable theme. Version 1 preserves the active screen category, cursor style and variable theme only (the LOGIC screen is saved as puzzle selection, since no puzzle index is kept); a snapshot from before the cursor existed stops after 8 bytes and the cursor falls back to its default, and one from before variable themes stops after 12 bytes and the theme falls back to Classic. Focus, pending settings, and other screen-local state are recreated from defaults.
 
 The host queries the required size, allocates a host-owned buffer, asks the module to write it, and verifies the byte count. The loader rejects snapshot creation failures and snapshots larger than 16 MiB. The module currently initializes to the main menu if the snapshot is absent, shorter than 8 bytes, or has an unrecognized version; it does not implement a general migration system. Update this document and tests if the format or fallback behavior changes.
 
@@ -322,11 +325,11 @@ The loader's rollback guarantee concerns which module remains active. It does no
 ### Partial or placeholder
 
 - Level Select is implemented as a puzzle-selection screen, but should not be read as a complete campaign/progression system.
-- Archives renders a placeholder and returns to the menu. Settings offers only the cursor style, and the choice is not saved to disk: it lasts for the session and survives hot reload through the module snapshot. Audio and graphics settings are not wired through the screen.
+- Archives renders a placeholder and returns to the menu. Settings offers the cursor style and the variable theme, and the choices are not saved to disk: it lasts for the session and survives hot reload through the module snapshot. Audio and graphics settings are not wired through the screen.
 - Player-chosen transformations exist only as types (`Transformation`, `Transform_Result`, `Function_Kind`, `Substitution` in `src/algebra/types.odin`); no procedure uses them yet. Gameplay offers only what tiles list: the recommender's moves plus contextual balance, commute, and swap-sides moves. `Apply_Function` and `Associate` are move kinds nothing offers.
 - LOGIC tiles are mouse-only; there is no keyboard tile selection yet.
 - Par is shown, but nothing scores against it.
-- Snapshot persistence currently covers only the screen category and cursor style, not full screen state or game progress.
+- Snapshot persistence currently covers only the screen category, cursor style and variable theme, not full screen state or game progress.
 - Texture/font manager lifetime is host-wide, and the current ABI has no module-facing resource-release callback.
 
 ### Current limits

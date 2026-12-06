@@ -17,8 +17,9 @@ Game_State :: struct {
 }
 
 // Snapshot layout (u32 words): state version, screen category, then (since
-// the cursor was added; older snapshots stop at 8 bytes) the cursor style.
-SNAPSHOT_SIZE :: 12
+// the cursor was added; older snapshots stop at 8 bytes) the cursor style,
+// then (since variable themes; older ones stop at 12) the variable theme.
+SNAPSHOT_SIZE :: 16
 
 @(private = "file")
 g_host: ^hot_reload.Host_API
@@ -226,8 +227,11 @@ game_initialize :: proc "c" (
 					}
 			case 4: navigation = core.Go_Gameplay{}
 			}
-			if snapshot.len >= SNAPSHOT_SIZE && words[2] < len(core.Cursor_Style) {
+			if snapshot.len >= 12 && words[2] < len(core.Cursor_Style) {
 				state.ctx.config.cursor = core.Cursor_Style(words[2])
+			}
+			if snapshot.len >= 16 && words[3] < len(core.Variable_Theme) {
+				state.ctx.config.variables = core.Variable_Theme(words[3])
 			}
 		}
 	}
@@ -290,14 +294,17 @@ game_update :: proc "c" (raw_state: rawptr, events: ^hot_reload.Hot_Event, count
 	}
 }
 
-// Hands the events to the active screen, applies a cursor picked in Settings,
-// then follows any navigation the screen asked for.
+// Hands the events to the active screen, applies a cursor or variable theme
+// picked in Settings, then follows any navigation the screen asked for.
 @(private)
 dispatch :: proc(state: ^Game_State, events: []core.Event) {
 	navigation := features.update_screen(&state.screen, events)
 	if style, ok := features.settings_cursor(&state.screen); ok && style != state.cursor.style {
 		features.set_cursor_style(&state.cursor, &state.ctx, style)
 		state.ctx.config.cursor = style
+	}
+	if theme, ok := features.settings_variables(&state.screen); ok {
+		state.ctx.config.variables = theme
 	}
 	if navigation != nil {
 		state.screen = features.enter(navigation, &state.ctx)
@@ -338,6 +345,7 @@ game_snapshot :: proc "c" (
 	case: words[1] = 0
 	}
 	words[2] = u32(state.cursor.style)
+	words[3] = u32(state.ctx.config.variables)
 	return 1
 }
 

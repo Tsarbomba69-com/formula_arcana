@@ -14,7 +14,7 @@ The game loop around the puzzles is still a frame:
 - **Puzzles:** `PUZZLES` ([puzzles.odin](../src/features/puzzles.odin)) holds 6 ALGEBRA, 5 ARITHMETIC and 7 LOGIC puzzles, grouped by category. ALGEBRA and ARITHMETIC goals are inferred by the engine; LOGIC goals are authored. Every puzzle states its par, and the tests hold each par to its solver.
 - **Run loop:** solving a puzzle doesn't unlock the next one, and score and streak always stay at 0.
 - **Persistence:** `Config` and `Progress` are never saved to disk.
-- **Placeholder screens:** Settings and Archives.
+- **Placeholder screens:** Archives, and Settings beyond the cursor and variable theme.
 - **Categories:** `CATEGORIES` gives each category its own completion rules and goal form (ALGEBRA: equation → `x = k`; ARITHMETIC: expression → a single number). Every move kind also belongs to a category (`move_category`: number rules are ARITHMETIC, rules about the unknown or balancing are ALGEBRA), so a puzzle can draw on several categories' moves. Each move card names its category, and the gameplay tabs filter the valid moves by category (none active = all). LOGIC has its own engine ([src/logic](../src/logic/types.odin)) and screen. PHYSICS has no puzzles or moves yet.
 - **Engine scope:** the algebra engine handles single-variable linear equations with exact rational constants, coefficients and bracket multipliers (`3/2(x − 4)`, `x = 7/2`). A puzzle's goal is inferred from its start formula (`infer_target`), never authored. `solve` finds a shortest solution over the moves the screen offers (`player_moves`); it sets par and drives hints. Products of any shape print and tokenize as they read ("2 × 3 × 4", "x × 3", "2 × (−3)"), but only `a × b` of two numbers and a coefficient times x or a bracket offer moves.
 
@@ -59,6 +59,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 ### M4: Polish and release
 
 - [ ] Sound effects for moves and solves, plus music.
+- [x] **Variable themes:** Settings picks how variables are drawn: Classic letters, or one of nine sprite themes (potion flasks, crystals, scrolls, skulls, orbs, candles, keys, moons, runes), shown everywhere formula text appears. Left: hand-made art to replace the generated sprites, and saving the choice to disk.
 - [ ] Onboarding for the first puzzle: highlight a term, explain "select, then apply".
 - [ ] Keyboard-only play: tile focus with arrow keys, apply with Confirm. The input events already exist.
 - [x] Hint system. Done: HINT on both screens selects the next move of a shortest solution (its tile and card) without applying it, and the formula panel shows PAR beside STEP. The testing bot replays every puzzle by HINT and Apply and checks it is solved in exactly its par, on both screens. Left: scoring against par.

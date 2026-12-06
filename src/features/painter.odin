@@ -12,9 +12,10 @@ import "core:math"
 // ============================================================================
 
 Painter :: struct {
-	r:     shared.Renderer,
-	scale: f32, // real px per design px
-	size:  shared.Vec2, // real window pixels
+	r:         shared.Renderer,
+	scale:     f32, // real px per design px
+	size:      shared.Vec2, // real window pixels
+	variables: ^Variable_Icons, // nil (or not loaded): variables are drawn as letters
 }
 
 // ---- Palette ----------------------------------------------------------------
@@ -106,12 +107,45 @@ gp_ring :: proc(v: ^Painter, cx, cy, radius, thick: f32, c: shared.Color) {
 	}
 }
 
+// Counts each variable icon in `text` at its width, not its letter's.
 gp_measure :: proc(v: ^Painter, text: string, size: f32, font: shared.Font_Id) -> f32 {
+	if variable_icons_in(v.variables, text) {
+		return(
+			math_layout(v.r.measure_text, v.scale, text, size, font, v.variables, stack_fractions = false).width \
+		)
+	}
 	return gp_text_width(v.r.measure_text, v.scale, text, size, font)
 }
 
 // (x, y) = anchor point; y is the vertical CENTRE of the line. `align` says what x means.
+// The painter's variables are drawn as their icons (fractions stay inline).
 gp_text :: proc(
+	v: ^Painter,
+	text: string,
+	x, y, size: f32,
+	color: shared.Color,
+	font: shared.Font_Id,
+	align: core.Alignment = .Start,
+) {
+	if len(text) == 0 { return }
+	if variable_icons_in(v.variables, text) {
+		l := math_layout(
+			v.r.measure_text,
+			v.scale,
+			text,
+			size,
+			font,
+			v.variables,
+			stack_fractions = false,
+		)
+		gp_draw_layout(v, &l, x, y, color, font, align)
+		return
+	}
+	gp_text_run(v, text, x, y, size, color, font, align)
+}
+
+// gp_text for text with no variable icons in it.
+gp_text_run :: proc(
 	v: ^Painter,
 	text: string,
 	x, y, size: f32,
@@ -123,8 +157,8 @@ gp_text :: proc(
 	px := x
 	switch align {
 	case .Start:
-	case .Center: px = x - gp_measure(v, text, size, font) / 2
-	case .End: px = x - gp_measure(v, text, size, font)
+	case .Center: px = x - gp_text_width(v.r.measure_text, v.scale, text, size, font) / 2
+	case .End: px = x - gp_text_width(v.r.measure_text, v.scale, text, size, font)
 	}
 	v.r.draw_text(text, {px * v.scale, (y - size / 2) * v.scale}, i32(size * v.scale), color, font)
 }

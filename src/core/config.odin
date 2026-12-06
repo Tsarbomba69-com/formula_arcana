@@ -32,10 +32,26 @@ Cursor_Style :: enum u8 {
 	Rune_Arrow,
 }
 
+// How puzzle variables look: letters, or a set of icons standing for them
+// (the art for each lives in features.VARIABLE_THEMES).
+Variable_Theme :: enum u8 {
+	Classic, // the letters themselves: x, p, q, …
+	Potions,
+	Crystals,
+	Scrolls,
+	Skulls,
+	Orbs,
+	Candles,
+	Keys,
+	Moons,
+	Runes,
+}
+
 Config :: struct {
-	audio:    Audio_Settings,
-	graphics: Graphics_Settings,
-	cursor:   Cursor_Style,
+	audio:     Audio_Settings,
+	graphics:  Graphics_Settings,
+	cursor:    Cursor_Style,
+	variables: Variable_Theme,
 }
 
 default_config :: proc() -> Config {

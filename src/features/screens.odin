@@ -30,21 +30,28 @@ Level_Select_State :: struct {
 	back_node:    int,
 	font:         shared.Font_Id,
 	pressed:      Maybe(int), // used only by direct, uninitialized state callers
+	// Each card's goal draws its own puzzle's variables in the chosen theme.
+	variables:    [len(PUZZLES)]Variable_Icons,
 }
 
 Settings_State :: struct {
-	active_tab:       core.Settings_Tab,
-	pending_audio:    core.Audio_Settings, // copied from the REAL config on entry
-	pending_graphics: core.Graphics_Settings,
-	is_dirty:         bool,
+	active_tab:        core.Settings_Tab,
+	pending_audio:     core.Audio_Settings, // copied from the REAL config on entry
+	pending_graphics:  core.Graphics_Settings,
+	is_dirty:          bool,
 	// The cursor applies at once: the module reads this after every update.
-	cursor:           core.Cursor_Style,
-	viewport:         shared.Viewport,
-	tree:             core.UI_Tree,
-	ix:               core.Interaction,
-	cursor_nodes:     [core.Cursor_Style]int,
-	previews:         [core.Cursor_Style]shared.Texture_Id,
-	font:             shared.Font_Id,
+	cursor:            core.Cursor_Style,
+	viewport:          shared.Viewport,
+	tree:              core.UI_Tree,
+	ix:                core.Interaction,
+	cursor_nodes:      [core.Cursor_Style]int,
+	previews:          [core.Cursor_Style]shared.Texture_Id,
+	// The variable theme, read by the module the same way; puzzles opened
+	// after the change draw it.
+	variables:         core.Variable_Theme,
+	variable_nodes:    [core.Variable_Theme]int,
+	variable_previews: [core.Variable_Theme]shared.Texture_Id,
+	font:              shared.Font_Id,
 }
 
 Archives_State :: struct {}

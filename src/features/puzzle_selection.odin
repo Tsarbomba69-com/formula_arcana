@@ -75,6 +75,11 @@ init_puzzle_select :: proc(
 	if state.font == shared.INVALID_FONT_ID {
 		log.warnf("Failed to load UI font at %s, falling back to default", PUZZLE_FONT_PATH)
 	}
+	icons := load_variable_icons(ctx, ctx.config.variables)
+	for puzzle, i in PUZZLES {
+		state.variables[i] = icons
+		assign_variable_letters(&state.variables[i], puzzle)
+	}
 
 	t := &state.tree
 	white := shared.Color{230, 235, 240, 255}
@@ -389,36 +394,24 @@ puzzle_stars :: proc(rating: int) -> string {
 draw_puzzle_select :: proc(state: ^Level_Select_State, ctx: Context) {
 	scale := ctx.viewport.scale
 	core.ui_draw(&state.tree, state.ix, ctx.renderer, scale)
+	white := shared.Color{230, 235, 240, 255}
+	mint := shared.Color{100, 220, 190, 255}
 	for index in 0 ..< len(PUZZLES) {
 		rect := state.tree.nodes[state.puzzle_nodes[index]].rect
-		ctx.renderer.draw_text(
-			PUZZLES[index].title,
-			{(rect.x + 8) * scale, (rect.y + 8) * scale},
-			i32(15 * scale),
-			{100, 220, 190, 255},
-			state.font,
-		)
-		ctx.renderer.draw_text(
-			"GOAL:",
-			{(rect.x + 8) * scale, (rect.y + 34) * scale},
-			i32(13 * scale),
-			{230, 235, 240, 255},
-			state.font,
-		)
+		// A painter per card: its text draws the card's own variables.
+		v := Painter {
+			r         = ctx.renderer,
+			scale     = scale,
+			size      = ctx.viewport.size,
+			variables = &state.variables[index],
+		}
+		// gp_text places a line by its centre: top + size / 2.
+		gp_text(&v, PUZZLES[index].title, rect.x + 8, rect.y + 8 + 7.5, 15, mint, state.font)
+		gp_text(&v, "GOAL:", rect.x + 8, rect.y + 34 + 6.5, 13, white, state.font)
 		goal_buf: [algebra.LABEL_CAP]u8
-		ctx.renderer.draw_text(
-			puzzle_goal(PUZZLES[index], goal_buf[:]),
-			{(rect.x + 54) * scale, (rect.y + 34) * scale},
-			i32(13 * scale),
-			{230, 235, 240, 255},
-			state.font,
-		)
-		ctx.renderer.draw_text(
-			puzzle_stars(PUZZLES[index].rating),
-			{(rect.x + rect.w - 48) * scale, (rect.y + 52) * scale},
-			i32(13 * scale),
-			{100, 220, 190, 255},
-			state.font,
-		)
+		goal := puzzle_goal(PUZZLES[index], goal_buf[:])
+		gp_text(&v, goal, rect.x + 54, rect.y + 34 + 6.5, 13, white, state.font)
+		stars := puzzle_stars(PUZZLES[index].rating)
+		gp_text(&v, stars, rect.x + rect.w - 48, rect.y + 52 + 6.5, 13, mint, state.font)
 	}
 }

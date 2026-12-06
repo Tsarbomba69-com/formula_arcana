@@ -59,16 +59,21 @@ Screen_Frame :: struct {
 
 	// Visuals
 	fonts:            Gameplay_Fonts,
+	variables:        Variable_Icons, // the puzzle's variables in the chosen theme
 	background:       shared.Texture_Id,
 	measure:          shared.Measure_Text, // kept so updates can rebuild the tree
 	design:           shared.Vec2, // window size in design units
 	origin_x:         f32, // left margin that centres the DESIGN_W-wide content
 }
 
-// Loads the UI, display and mono fonts and the background through `ctx`. The
+// Loads the UI, display and mono fonts, the background, and the variable
+// icons of the config's theme (with f.puzzle's letters) through `ctx`. The
 // UI font falls back to the renderer's default, the others to the UI font; a
-// missing background stays unset. The math fonts are left to the screen.
+// missing background stays unset, missing icons leave letters. The math
+// fonts are left to the screen.
 load_screen_assets :: proc(f: ^Screen_Frame, ctx: ^Context) {
+	f.variables = load_variable_icons(ctx, ctx.config.variables)
+	assign_variable_letters(&f.variables, f.puzzle)
 	f.fonts.ui = gp_load_font(ctx, GP_FONT_UI_PATH, shared.INVALID_FONT_ID)
 	f.fonts.display = gp_load_font(ctx, GP_FONT_DISPLAY_PATH, f.fonts.ui)
 	f.fonts.mono = gp_load_font(ctx, GP_FONT_MONO_PATH, f.fonts.ui)

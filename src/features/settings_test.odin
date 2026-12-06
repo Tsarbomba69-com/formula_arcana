@@ -43,9 +43,10 @@ given_settings_open_when_laid_out_then_every_cursor_has_a_button_and_the_chosen_
 	ctx.config = core.default_config()
 	// When: Settings opens.
 	s := init_settings(&ctx, .Audio)
-	// Then: one button per style plus Back, all inside the screen, quill focused.
+	// Then: one button per style and per variable theme plus Back, all inside
+	// the screen, quill focused.
 	_, count := core.ui_buttons(&s.tree)
-	testing.expect_value(t, count, len(core.Cursor_Style) + 1)
+	testing.expect_value(t, count, len(core.Cursor_Style) + len(core.Variable_Theme) + 1)
 	for node in s.cursor_nodes {
 		r := s.tree.nodes[node].rect
 		testing.expect(t, r.x >= 0 && r.x + r.w <= shared.DESIGN_W, "button within width")
@@ -95,11 +96,88 @@ given_settings_open_when_keys_move_focus_and_confirm_then_the_focused_style_is_c
 	// Then: the style one column right, one row down is chosen.
 	want := core.Cursor_Style(1 + SETTINGS_PER_ROW)
 	testing.expect_value(t, s.cursor, want)
-	// And: Down from the last row reaches Back, and Down again wraps to the top.
+	// And: Down from the last cursor row enters the variable themes in the
+	// same column, Down past their last row reaches Back, and Down again wraps
+	// to the top, in the chosen style's column.
 	update_settings(&s, {shared.Key_Input{.Down}})
+	testing.expect_value(t, s.ix.focus, s.variable_nodes[core.Variable_Theme(1)])
+	theme_rows :=
+		(len(core.Variable_Theme) + SETTINGS_THEMES_PER_ROW - 1) / SETTINGS_THEMES_PER_ROW
+	for _ in 0 ..< theme_rows {
+		update_settings(&s, {shared.Key_Input{.Down}})
+	}
 	testing.expect_value(t, s.ix.focus, back_node(&s))
 	update_settings(&s, {shared.Key_Input{.Down}})
 	testing.expect_value(t, s.ix.focus, s.cursor_nodes[core.Cursor_Style(1)])
+	// Up from the top row wraps to Back.
+	update_settings(&s, {shared.Key_Input{.Up}})
+	testing.expect_value(t, s.ix.focus, back_node(&s))
+}
+
+// ============================================================================
+// Feature: choosing the variable theme in Settings
+//   Rule: every theme has a button below the cursors; the chosen one is
+//         marked, and picking another changes Settings_State.variables at
+//         once, for the module to apply to the next puzzle opened.
+// ============================================================================
+
+@(test)
+given_a_new_config_when_read_then_variables_are_classic_letters :: proc(t: ^testing.T) {
+	testing.expect_value(t, core.default_config().variables, core.Variable_Theme.Classic)
+}
+
+@(test)
+given_settings_open_when_laid_out_then_every_variable_theme_has_a_button_below_the_cursors :: proc(
+	t: ^testing.T,
+) {
+	ctx := test_ctx()
+	ctx.config = core.default_config()
+	ctx.config.variables = .Keys
+	s := init_settings(&ctx, .Audio)
+	lowest_cursor: f32
+	for node in s.cursor_nodes {
+		r := s.tree.nodes[node].rect
+		lowest_cursor = max(lowest_cursor, r.y + r.h)
+	}
+	for node, theme in s.variable_nodes {
+		r := s.tree.nodes[node].rect
+		testing.expectf(t, r.x >= 0 && r.x + r.w <= shared.DESIGN_W, "%v within width", theme)
+		testing.expectf(
+			t,
+			r.y >= lowest_cursor && r.y + r.h <= shared.DESIGN_H,
+			"%v below the cursors",
+			theme,
+		)
+		b := s.tree.nodes[node].kind.(core.Button)
+		testing.expect_value(t, b.label, VARIABLE_THEMES[theme].label)
+		testing.expect_value(t, b.normal_color, theme == .Keys ? SETTINGS_CHOSEN : SETTINGS_REST)
+	}
+	testing.expect_value(t, s.variables, core.Variable_Theme.Keys)
+}
+
+@(test)
+given_settings_open_when_a_variable_theme_is_clicked_then_that_theme_is_chosen :: proc(
+	t: ^testing.T,
+) {
+	ctx := test_ctx()
+	ctx.config = core.default_config()
+	s := init_settings(&ctx, .Audio)
+	nav := click(&s, s.variable_nodes[.Skulls])
+	testing.expect(t, nav == nil, "picking a theme stays on Settings")
+	testing.expect_value(t, s.variables, core.Variable_Theme.Skulls)
+	testing.expect_value(t, s.cursor, core.Cursor_Style.Quill) // the cursor is untouched
+	b := s.tree.nodes[s.variable_nodes[.Skulls]].kind.(core.Button)
+	testing.expect_value(t, b.normal_color, SETTINGS_CHOSEN)
+	c := s.tree.nodes[s.variable_nodes[.Classic]].kind.(core.Button)
+	testing.expect_value(t, c.normal_color, SETTINGS_REST)
+
+	screen: Screen_State = s
+	theme, ok := settings_variables(&screen)
+	testing.expect(t, ok)
+	testing.expect_value(t, theme, core.Variable_Theme.Skulls)
+	other: Screen_State = Menu_State{}
+	_, on_settings := settings_variables(&other)
+	testing.expect(t, !on_settings, "only Settings picks a theme")
 }
 
 @(test)

@@ -8,6 +8,8 @@ import "../shared"
 // DIGITS/DIGITS run as a smaller numerator over a bar over a smaller denominator,
 // and draw the rest of the text unchanged. A sign stays in front of the bar: "−7/2".
 // Text without a fraction takes the plain gp_text path, so it renders exactly as before.
+// With variable icons (variables.odin) the same layout puts an icon piece in
+// place of each variable letter.
 
 // All metrics are fractions of the line's font size.
 MATH_FRAC_SCALE :: f32(0.68) // numerator and denominator size
@@ -17,15 +19,19 @@ MATH_FRAC_SPACE :: f32(0.08) // space between a fraction and its neighbours
 MATH_AXIS_RAISE :: f32(0.04) // the bar sits on the math axis, just above the line centre
 MATH_BAR_THICKNESS :: f32(0.045)
 MAX_MATH_PIECES :: 48
+VARIABLE_ICON_SIZE :: f32(0.95) // an icon's side, as a fraction of the font size
+VARIABLE_ICON_SPACE :: f32(0.05) // space on each side of an icon
 
 Math_Piece_Kind :: enum {
 	Text,
 	Bar,
+	Icon, // a variable drawn as its theme's icon
 }
 
 Math_Piece :: struct {
 	kind: Math_Piece_Kind,
 	text: string, // .Text only; a slice of the laid-out string
+	icon: shared.Texture_Id, // .Icon only
 	x:    f32, // left edge, measured from the layout's left edge
 	dy:   f32, // .Text: line centre; .Bar: top edge. Relative to the line centre.
 	w:    f32,
@@ -37,6 +43,7 @@ Math_Layout :: struct {
 	count:     int,
 	width:     f32,
 	fractions: int, // number of stacked fractions
+	icons:     int, // number of variable icons
 }
 
 // The next DIGITS/DIGITS run that starts at or after `from`.
@@ -56,23 +63,27 @@ math_next_fraction :: proc(text: string, from: int) -> (start, slash, end: int, 
 
 // Lays `text` out at font `size`. Pure: with a nil `measure` it uses the same
 // width estimate as gp_text_width, which keeps it testable without a renderer.
+// With `icons`, each variable is an icon piece; without `stack_fractions`,
+// fractions stay inline.
 math_layout :: proc(
 	measure: shared.Measure_Text,
 	scale: f32,
 	text: string,
 	size: f32,
 	font: shared.Font_Id,
+	icons: ^Variable_Icons = nil,
+	stack_fractions := true,
 ) -> (
 	l: Math_Layout,
 ) {
 	x: f32 = 0
 	rest := 0
-	for {
+	for stack_fractions {
 		start, slash, end, ok := math_next_fraction(text, rest)
 		// Leave room for: leading text + numerator + denominator + bar + trailing text.
 		if !ok || l.count + 5 > MAX_MATH_PIECES { break }
 		if start > rest {
-			x = math_push_text(&l, measure, scale, text[rest:start], x, 0, size, font)
+			x = math_push_line(&l, measure, scale, text[rest:start], x, size, font, icons)
 		}
 
 		small := size * MATH_FRAC_SCALE
@@ -117,7 +128,7 @@ math_layout :: proc(
 		rest = end
 	}
 	if rest < len(text) {
-		x = math_push_text(&l, measure, scale, text[rest:], x, 0, size, font)
+		x = math_push_line(&l, measure, scale, text[rest:], x, size, font, icons)
 	}
 	l.width = x
 	return
@@ -135,11 +146,23 @@ gp_math_text :: proc(
 	align: core.Alignment = .Start,
 ) {
 	if len(text) == 0 { return }
-	l := math_layout(v.r.measure_text, v.scale, text, size, font)
-	if l.fractions == 0 {
-		gp_text(v, text, x, y, size, color, font, align)
+	l := math_layout(v.r.measure_text, v.scale, text, size, font, v.variables)
+	if l.fractions == 0 && l.icons == 0 {
+		gp_text_run(v, text, x, y, size, color, font, align)
 		return
 	}
+	gp_draw_layout(v, &l, x, y, color, font, align)
+}
+
+// Draws laid-out pieces; (x, y) and `align` mean the same as in gp_text.
+gp_draw_layout :: proc(
+	v: ^Painter,
+	l: ^Math_Layout,
+	x, y: f32,
+	color: shared.Color,
+	font: shared.Font_Id,
+	align: core.Alignment,
+) {
 	left := x
 	switch align {
 	case .Start:
@@ -149,14 +172,25 @@ gp_math_text :: proc(
 	for i in 0 ..< l.count {
 		p := l.pieces[i]
 		switch p.kind {
-		case .Text: gp_text(v, p.text, left + p.x, y + p.dy, p.size, color, font)
+		case .Text: gp_text_run(v, p.text, left + p.x, y + p.dy, p.size, color, font)
 		case .Bar: gp_fill(v, {left + p.x, y + p.dy, p.w, p.size}, color)
+		case .Icon:
+			// The art keeps its own colours; the text's opacity fades it too.
+			side := p.size * VARIABLE_ICON_SIZE
+			icon_x := left + p.x + p.size * VARIABLE_ICON_SPACE
+			if v.r.draw_texture != nil {
+				v.r.draw_texture(
+					p.icon,
+					gp_scaled(v, {icon_x, y + p.dy - side / 2, side, side}),
+					{255, 255, 255, color.a},
+				)
+			}
 		}
 	}
 }
 
 gp_math_measure :: proc(v: ^Painter, text: string, size: f32, font: shared.Font_Id) -> f32 {
-	return math_layout(v.r.measure_text, v.scale, text, size, font).width
+	return math_layout(v.r.measure_text, v.scale, text, size, font, v.variables).width
 }
 
 // gp_fit for gp_math_text.
@@ -176,6 +210,47 @@ gp_math_fit :: proc(
 @(private = "file")
 math_is_digit :: proc(c: u8) -> bool {
 	return c >= '0' && c <= '9'
+}
+
+// A run of line text (no fraction in it): text pieces, with an icon piece in
+// place of each variable when there are icons.
+@(private = "file")
+math_push_line :: proc(
+	l: ^Math_Layout,
+	measure: shared.Measure_Text,
+	scale: f32,
+	text: string,
+	x, size: f32,
+	font: shared.Font_Id,
+	icons: ^Variable_Icons,
+) -> (
+	right: f32,
+) {
+	right = x
+	from := 0
+	for i in 0 ..< len(text) {
+		icon, is_icon := variable_icon_at(icons, text, i)
+		// Leave room for this icon and the text after it.
+		if !is_icon || l.count + 3 > MAX_MATH_PIECES { continue }
+		if i >
+		   from { right = math_push_text(l, measure, scale, text[from:i], right, 0, size, font) }
+		w := size * (VARIABLE_ICON_SIZE + 2 * VARIABLE_ICON_SPACE)
+		l.pieces[l.count] = {
+			kind = .Icon,
+			icon = icon,
+			x    = right,
+			w    = w,
+			size = size,
+		}
+		l.count += 1
+		l.icons += 1
+		right += w
+		from = i + 1
+	}
+	if from < len(text) {
+		right = math_push_text(l, measure, scale, text[from:], right, 0, size, font)
+	}
+	return
 }
 
 @(private = "file")

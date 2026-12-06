@@ -66,3 +66,27 @@ given_unsupported_divisions_when_parsed_then_each_reports_its_error :: proc(t: ^
 		testing.expectf(t, err == c.want, "%q: got %v, want %v", c.src, err, c.want)
 	}
 }
+
+// ============================================================================
+// Feature: naming a puzzle's variable
+//   Rule: variable_name gives the letter an equation or expression uses;
+//         ok == false when it has none (arithmetic) or is empty.
+// ============================================================================
+
+@(test)
+given_a_formula_when_its_variable_is_asked_then_its_letter_comes_back :: proc(t: ^testing.T) {
+	cases := [?]struct {
+		src:  string,
+		name: u8,
+		ok:   bool,
+	}{{"3(x − 4) + 8 = 2x + 17", 'x', true}, {"2y = 8", 'y', true}, {"5 = 3a + 2", 'a', true}}
+	for c in cases {
+		name, ok := variable_name(parse_ok(t, c.src))
+		testing.expectf(t, ok == c.ok && name == c.name, "%q: %c %v", c.src, name, ok)
+	}
+	arithmetic, _ := parse_expression("2 + 3 × 4")
+	_, has := variable_name(arithmetic)
+	testing.expect(t, !has, "arithmetic has no variable")
+	_, empty := variable_name({})
+	testing.expect(t, !empty, "an empty equation has no variable")
+}

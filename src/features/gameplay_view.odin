@@ -20,7 +20,12 @@ Gp_View :: struct {
 draw_gameplay :: proc(s: ^Gameplay_State, ctx: Context) {
 	if s.tree.count == 0 { return }
 	v := Gp_View {
-		painter = {r = ctx.renderer, scale = ctx.viewport.scale, size = ctx.viewport.size},
+		painter = {
+			r = ctx.renderer,
+			scale = ctx.viewport.scale,
+			size = ctx.viewport.size,
+			variables = &s.variables,
+		},
 		s = s,
 	}
 	draw_screen_chrome(&v, &s.frame)
