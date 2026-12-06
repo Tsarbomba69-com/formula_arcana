@@ -18,18 +18,6 @@ import "core:log"
 // ============================================================================
 
 // Button `action` ids used by the gameplay tree.
-Gameplay_Action :: enum int {
-	None,
-	Move_Card, // + card index in the node lookup
-	Term_Tile,
-	Apply,
-	Undo,
-	Restart,
-	Pause,
-	Category_Tab,
-	Hint,
-}
-
 GP_HINT_LABEL :: "HINT"
 // The scope line with nothing selected, or with "=" selected (it anchors Swap
 // sides, a move on the whole equation). A selected term or operator shows
@@ -62,21 +50,10 @@ Gameplay_Selection :: struct {
 }
 
 Gameplay_State :: struct {
-	puzzle:            Puzzle,
-	run:               Run_Info,
+	using frame:       Screen_Frame, // puzzle, clock, tree, cards, buttons, panels
 	workspace:         Workspace,
-	elapsed:           f32, // seconds; frozen while paused or solved
-	paused:            bool,
-	viewport:          shared.Viewport,
-	tree:              core.UI_Tree,
-	ix:                core.Interaction,
-	font:              shared.Font_Id,
 
 	// Interactive nodes (rebuilt together with the tree after every state change).
-	move_nodes:        [algebra.MAX_MOVES]int,
-	move_node_count:   int,
-	moves_scroll_y:    f32,
-	history_scroll_y:  f32,
 	scroll_drag:       Gameplay_Scroll_Drag,
 	scroll_drag_y:     f32,
 	scroll_drag_start: f32,
@@ -84,19 +61,9 @@ Gameplay_State :: struct {
 	tile_node_count:   int,
 	selection:         Gameplay_Selection,
 	formula_animation: Gameplay_Animation,
-	apply_node:        int,
-	undo_node:         int,
-	restart_node:      int,
-	pause_node:        int,
-	hint_node:         int, // HINT: workspace_take_hint (goal panel, gp_rect_hint)
 	tab_nodes:         [Category]int, // category tabs: filter the valid moves
 
 	// Visuals (owned by gameplay_view.odin)
-	fonts:             Gameplay_Fonts,
-	background:        shared.Texture_Id,
-	measure:           shared.Measure_Text, // kept so update_gameplay can call gameplay_rebuild
-	design:            shared.Vec2, // window size in design units
-	origin_x:          f32, // left margin that centres the 1440-wide content
 	tokens:            algebra.Token_List, // tiles of the current formula (index == tile_nodes index)
 	tile_font_size:    f32,
 }
@@ -123,14 +90,9 @@ init_gameplay :: proc(ctx: ^Context, puzzle: Puzzle, run: Run_Info) -> (state: G
 		log.errorf("Puzzle %q cannot start: %v", puzzle.title, err)
 	}
 
-	state.fonts.ui = gp_load_font(ctx, GP_FONT_UI_PATH, shared.INVALID_FONT_ID)
-	state.fonts.display = gp_load_font(ctx, GP_FONT_DISPLAY_PATH, state.fonts.ui)
-	state.fonts.mono = gp_load_font(ctx, GP_FONT_MONO_PATH, state.fonts.ui)
+	load_screen_assets(&state.frame, ctx)
 	state.fonts.math = gp_load_font(ctx, GP_FONT_MATH_PATH, state.fonts.ui)
 	state.fonts.math_italic = gp_load_font(ctx, GP_FONT_MATH_ITALIC_PATH, state.fonts.math)
-	if ctx.load_texture != nil {
-		if texture, ok := ctx.load_texture(GP_BACKGROUND_PATH); ok { state.background = texture }
-	}
 
 	layout_gameplay(&state, ctx)
 	state.ix.focus = state.apply_node
@@ -163,14 +125,18 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 				case .Left, .Right:
 				}
 		case shared.Mouse_Input:
-			position := input.position / max(s.viewport.scale, 0.001)
-			if input.wheel != 0 { gp_handle_wheel(s, position, input.wheel) }
+			position := scale_to_design(&s.frame, input.position)
+			if input.wheel != 0 {
+				scroll_screen_panels(&s.frame, position, input.wheel, s.workspace.entry_count)
+			}
 			if gp_handle_scrollbar(s, input, position) {
 				s.ix.hover = nil
 				s.ix.pressed = nil
 				continue
 			}
-			if nav := gp_handle_buttons(s, input, position); nav != nil { return nav }
+			if node, ok := track_screen_pointer(&s.frame, input, position); ok {
+				if nav := gameplay_activate(s, node); nav != nil { return nav }
+			}
 		}
 	}
 	return nil
@@ -178,32 +144,12 @@ update_gameplay :: proc(s: ^Gameplay_State, events: []core.Event) -> core.Naviga
 
 // Advances the puzzle clock (frozen once solved) and the formula animation.
 gameplay_tick :: proc(s: ^Gameplay_State, dt: f32) {
-	if !workspace_solved(&s.workspace) { s.elapsed += dt }
+	tick_screen_clock(&s.frame, dt, workspace_solved(&s.workspace))
 	if s.formula_animation.duration > 0 {
 		s.formula_animation.elapsed += dt * gameplay_playback_rate(s.formula_animation.playback)
 		if s.formula_animation.elapsed >= s.formula_animation.duration {
 			s.formula_animation = {}
 		}
-	}
-}
-
-// Scrolls whichever panel (moves or history) is under the cursor.
-gp_handle_wheel :: proc(s: ^Gameplay_State, position: shared.Vec2, wheel: f32) {
-	if shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-		previous_scroll := s.moves_scroll_y
-		s.moves_scroll_y = clamp(
-			s.moves_scroll_y - wheel * GP_SCROLL_STEP,
-			0,
-			gp_moves_scroll_max(s),
-		)
-		delta := s.moves_scroll_y - previous_scroll
-		core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], delta)
-	} else if shared.contains_point(gp_history_view_rect(s.origin_x), position) {
-		s.history_scroll_y = clamp(
-			s.history_scroll_y - wheel * GP_SCROLL_STEP,
-			0,
-			gp_history_scroll_max(s),
-		)
 	}
 }
 
@@ -228,30 +174,6 @@ gp_handle_scrollbar :: proc(
 		consumed = true
 	}
 	return
-}
-
-// Hover / press / release on UI buttons; a press and release on the same
-// button activates it. Move cards scrolled out of their panel are not hit.
-gp_handle_buttons :: proc(
-	s: ^Gameplay_State,
-	input: shared.Mouse_Input,
-	position: shared.Vec2,
-) -> core.Navigation {
-	hit, over := core.ui_button_at(&s.tree, position)
-	if over &&
-	   gp_is_move_node(s, hit) &&
-	   !shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-		over = false
-	}
-	if over { s.ix.hover = hit } else { s.ix.hover = nil }
-	if input.pressed && over { s.ix.pressed = hit; s.ix.focus = hit }
-	if input.released {
-		if pressed, ok := s.ix.pressed.?; ok {
-			s.ix.pressed = nil
-			if over && hit == pressed { return gameplay_activate(s, hit) }
-		}
-	}
-	return nil
 }
 
 gameplay_rebuild :: proc(s: ^Gameplay_State) {
@@ -357,7 +279,7 @@ gameplay_apply_selected :: proc(s: ^Gameplay_State) -> bool {
 	   ok {
 		s.formula_animation = animation
 	}
-	s.history_scroll_y = gp_history_scroll_max(s)
+	s.history_scroll_y = max_history_scroll(&s.frame, s.workspace.entry_count)
 	gameplay_rebuild(s)
 	return true
 }

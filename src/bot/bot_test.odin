@@ -158,3 +158,59 @@ given_an_algebra_puzzle_whose_par_is_wrong_when_the_bot_plays_it_then_it_says_so
 		testing.expectf(t, reported(report, .Par), "par %+d is reported", delta)
 	}
 }
+
+// ============================================================================
+// Feature: the bot explores off its line on either screen
+//   Rule: with no exploring, every move on the solving line is still checked;
+//         each level of exploring checks more moves and states than the last.
+// ============================================================================
+
+@(test)
+given_either_screen_when_the_bot_explores_deeper_then_it_checks_more :: proc(t: ^testing.T) {
+	for category in ([2]features.Category{.Algebra, .Logic}) {
+		puzzle := features.puzzles_in(category)[0]
+		previous: Report
+		for depth in 0 ..= 2 {
+			report := algebra_report()
+			if category == .Logic {
+				play_logic(&report, puzzle, depth)
+			} else {
+				play_algebra(&report, puzzle, depth)
+			}
+			if !testing.expectf(
+				t,
+				len(report.violations) == 0,
+				"%v at depth %d: %d violations",
+				category,
+				depth,
+				len(report.violations),
+			) {
+				return
+			}
+			if depth == 0 {
+				testing.expectf(
+					t,
+					report.transitions >= puzzle.par,
+					"%v: %d line moves checked, par is %d",
+					category,
+					report.transitions,
+					puzzle.par,
+				)
+			} else {
+				testing.expectf(
+					t,
+					report.transitions > previous.transitions && report.states > previous.states,
+					"%v: depth %d checks %d moves and %d states, depth %d checked %d and %d",
+					category,
+					depth,
+					report.transitions,
+					report.states,
+					depth - 1,
+					previous.transitions,
+					previous.states,
+				)
+			}
+			previous = report
+		}
+	}
+}

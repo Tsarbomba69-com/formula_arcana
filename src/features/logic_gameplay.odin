@@ -26,49 +26,15 @@ LOGIC_SCOPE_WHOLE :: "SCOPE: WHOLE FORMULA"
 // Widest the scope text may be, beside the legend, before it shrinks.
 LOGIC_SCOPE_MAX_W :: 260
 
-// Button `action` ids used by the LOGIC tree.
-Logic_Gameplay_Action :: enum int {
-	None,
-	Tile,
-	Move_Card,
-	Apply,
-	Undo,
-	Restart,
-	Hint,
-	Pause,
-}
-
 Logic_Gameplay_State :: struct {
-	puzzle:           Puzzle,
-	run:              Run_Info,
-	workspace:        Logic_Workspace, // empty (entry_count 0) when the puzzle can't start
-	elapsed:          f32, // seconds; frozen while paused or solved
-	paused:           bool,
-	animation:        Logic_Animation, // the move, undo or restart playing in the formula box
-	viewport:         shared.Viewport,
-	tree:             core.UI_Tree,
-	ix:               core.Interaction,
+	using frame:     Screen_Frame, // puzzle, clock, tree, cards, buttons, panels
+	workspace:       Logic_Workspace, // empty (entry_count 0) when the puzzle can't start
+	animation:       Logic_Animation, // the move, undo or restart playing in the formula box
 
 	// Interactive nodes (rebuilt together with the tree after every change).
-	tiles:            logic.Tile_List, // tiles of the current formula; index == tile_nodes index
-	tile_nodes:       [LOGIC_MAX_TILES]int,
-	tile_node_count:  int,
-	move_nodes:       [logic.MAX_MOVES]int, // index == workspace.moves index
-	move_node_count:  int,
-	moves_scroll_y:   f32, // the moves panel scrolls when its cards overflow
-	history_scroll_y: f32, // and so does the history
-	apply_node:       int,
-	undo_node:        int,
-	restart_node:     int,
-	hint_node:        int,
-	pause_node:       int,
-
-	// Visuals
-	fonts:            Gameplay_Fonts,
-	background:       shared.Texture_Id,
-	measure:          shared.Measure_Text, // kept so updates can rebuild the tree
-	design:           shared.Vec2, // window size in design units
-	origin_x:         f32, // left margin that centres the 1440-wide content
+	tiles:           logic.Tile_List, // tiles of the current formula; index == tile_nodes index
+	tile_nodes:      [LOGIC_MAX_TILES]int,
+	tile_node_count: int,
 }
 
 // Opens `puzzle` (a LOGIC puzzle: authored start and goal) with the whole start
@@ -91,15 +57,10 @@ init_logic_gameplay :: proc(
 		log.warnf("LOGIC puzzle %q cannot start: %v", puzzle.title, err)
 	}
 
-	state.fonts.ui = gp_load_font(ctx, GP_FONT_UI_PATH, shared.INVALID_FONT_ID)
-	state.fonts.display = gp_load_font(ctx, GP_FONT_DISPLAY_PATH, state.fonts.ui)
-	state.fonts.mono = gp_load_font(ctx, GP_FONT_MONO_PATH, state.fonts.ui)
+	load_screen_assets(&state.frame, ctx)
 	// Formulas use the UI font (DejaVu Sans): the math fonts lack ∧ ∨ ↔ ⊤ ⊥.
 	state.fonts.math = state.fonts.ui
 	state.fonts.math_italic = state.fonts.ui
-	if ctx.load_texture != nil {
-		if texture, ok := ctx.load_texture(GP_BACKGROUND_PATH); ok { state.background = texture }
-	}
 
 	layout_logic_gameplay(&state, ctx)
 	state.ix.focus = state.apply_node
@@ -130,7 +91,7 @@ update_logic_gameplay :: proc(s: ^Logic_Gameplay_State, events: []core.Event) ->
 		#partial switch input in event {
 		case shared.Tick_Input:
 			if s.paused { continue }
-			if !logic_workspace_solved(&s.workspace) { s.elapsed += max(input.dt, 0) }
+			tick_screen_clock(&s.frame, input.dt, logic_workspace_solved(&s.workspace))
 			logic_animation_tick(&s.animation, input.dt)
 		case shared.Key_Input:
 			if input.key == .Back { return core.Go_Level_Select{difficulty = .Normal} }
@@ -146,9 +107,12 @@ update_logic_gameplay :: proc(s: ^Logic_Gameplay_State, events: []core.Event) ->
 			case .Down: lg_step_move(s, 1)
 			}
 		case shared.Mouse_Input:
-			position := input.position / max(s.viewport.scale, 0.001)
-			if input.wheel != 0 && !s.paused { lg_handle_wheel(s, position, input.wheel) }
-			lg_handle_buttons(s, input, position)
+			position := scale_to_design(&s.frame, input.position)
+			if input.wheel != 0 && !s.paused {
+				scroll_screen_panels(&s.frame, position, input.wheel, s.workspace.entry_count)
+			}
+			if node, ok := track_screen_pointer(&s.frame, input, position);
+			   ok { lg_activate(s, node) }
 		}
 	}
 	return nil
@@ -159,14 +123,9 @@ update_logic_gameplay :: proc(s: ^Logic_Gameplay_State, events: []core.Event) ->
 // move inside the moves panel, and the five buttons. Called on init, resize
 // and after every change.
 layout_logic_gameplay :: proc(s: ^Logic_Gameplay_State, ctx: ^Context) {
-	s.viewport = ctx.viewport
-	s.design = ctx.viewport.size / max(ctx.viewport.scale, 0.001)
-	s.origin_x = max((s.design.x - shared.DESIGN_W) / 2, 0)
-	s.measure = ctx.renderer.measure_text
-	s.tree = {}
+	begin_screen_layout(&s.frame, ctx)
 	s.tiles = {}
 	s.tile_node_count = 0
-	s.move_node_count = 0
 
 	if s.workspace.entry_count > 0 {
 		s.tiles = logic.formula_tiles(logic_workspace_current(&s.workspace))
@@ -175,42 +134,18 @@ layout_logic_gameplay :: proc(s: ^Logic_Gameplay_State, ctx: ^Context) {
 		s.tiles.count = min(s.tiles.count, LOGIC_MAX_TILES)
 	}
 	for i in 0 ..< s.tiles.count {
-		s.tile_nodes[i] = core.ui_add(
-			&s.tree,
-			core.Button{action = int(Logic_Gameplay_Action.Tile)},
-		)
+		s.tile_nodes[i] = core.ui_add(&s.tree, core.Button{action = int(Screen_Action.Tile)})
 		s.tile_node_count += 1
 	}
-	for i in 0 ..< min(s.workspace.moves.count, logic.MAX_MOVES) {
-		s.move_nodes[i] = core.ui_add(
-			&s.tree,
-			core.Button{action = int(Logic_Gameplay_Action.Move_Card)},
-		)
-		s.move_node_count += 1
-	}
-	s.apply_node = core.ui_add(&s.tree, core.Button{action = int(Logic_Gameplay_Action.Apply)})
-	s.undo_node = core.ui_add(&s.tree, core.Button{action = int(Logic_Gameplay_Action.Undo)})
-	s.restart_node = core.ui_add(&s.tree, core.Button{action = int(Logic_Gameplay_Action.Restart)})
-	s.hint_node = core.ui_add(&s.tree, core.Button{action = int(Logic_Gameplay_Action.Hint)})
-	s.pause_node = core.ui_add(&s.tree, core.Button{action = int(Logic_Gameplay_Action.Pause)})
+	add_screen_cards(&s.frame, min(s.workspace.moves.count, logic.MAX_MOVES))
+	add_screen_buttons(&s.frame)
 
 	ox := s.origin_x
 	box := gp_rect_formula_box(ox)
 	for i in 0 ..< s.tile_node_count {
 		s.tree.nodes[s.tile_nodes[i]].rect = lg_tile_rect(box, s.tile_node_count, i)
 	}
-	for i in 0 ..< s.move_node_count {
-		s.tree.nodes[s.move_nodes[i]].rect = gp_move_card_rect(ox, i, s.move_node_count)
-	}
-	s.moves_scroll_y = clamp(s.moves_scroll_y, 0, lg_moves_scroll_max(s))
-	core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], s.moves_scroll_y)
-	s.history_scroll_y = clamp(s.history_scroll_y, 0, lg_history_scroll_max(s))
-
-	s.tree.nodes[s.apply_node].rect = gp_rect_apply(ox)
-	s.tree.nodes[s.undo_node].rect = gp_rect_undo(ox)
-	s.tree.nodes[s.restart_node].rect = gp_rect_restart(ox)
-	s.tree.nodes[s.hint_node].rect = gp_rect_hint(ox)
-	s.tree.nodes[s.pause_node].rect = gp_rect_pause(ox)
+	clamp_screen_history(&s.frame, s.workspace.entry_count)
 }
 
 // Whether tile `index` is highlighted as part of the selection: its node is
@@ -220,7 +155,7 @@ logic_gameplay_tile_selected :: proc(s: ^Logic_Gameplay_State, index: int) -> bo
 	if index < 0 || index >= s.tiles.count || s.workspace.entry_count == 0 { return false }
 	current := logic_workspace_current(&s.workspace)
 	if s.workspace.selection == current.root { return false }
-	return lg_subtree_has(&current, s.workspace.selection, s.tiles.items[index].node, 0)
+	return logic.subtree_has(current, s.workspace.selection, s.tiles.items[index].node)
 }
 
 // ---- Actions -------------------------------------------------------------------
@@ -316,61 +251,6 @@ lg_reveal_selected_move :: proc(s: ^Logic_Gameplay_State) {
 // ---- Input ---------------------------------------------------------------------
 
 @(private = "file")
-lg_handle_wheel :: proc(s: ^Logic_Gameplay_State, position: shared.Vec2, wheel: f32) {
-	if shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-		previous := s.moves_scroll_y
-		s.moves_scroll_y = clamp(
-			s.moves_scroll_y - wheel * GP_SCROLL_STEP,
-			0,
-			lg_moves_scroll_max(s),
-		)
-		core.ui_scroll_nodes_by(
-			&s.tree,
-			s.move_nodes[:s.move_node_count],
-			s.moves_scroll_y - previous,
-		)
-	} else if shared.contains_point(gp_history_view_rect(s.origin_x), position) {
-		s.history_scroll_y = clamp(
-			s.history_scroll_y - wheel * GP_SCROLL_STEP,
-			0,
-			lg_history_scroll_max(s),
-		)
-	}
-}
-
-// Hover / press / release; a press and release on the same button activates
-// it. Move cards scrolled out of their panel are not hit.
-@(private = "file")
-lg_handle_buttons :: proc(
-	s: ^Logic_Gameplay_State,
-	input: shared.Mouse_Input,
-	position: shared.Vec2,
-) {
-	hit, over := core.ui_button_at(&s.tree, position)
-	if over &&
-	   lg_is_move_node(s, hit) &&
-	   !shared.contains_point(gp_moves_view_rect(s.origin_x), position) {
-		over = false
-	}
-	if over { s.ix.hover = hit } else { s.ix.hover = nil }
-	if input.pressed && over { s.ix.pressed = hit; s.ix.focus = hit }
-	if input.released {
-		if pressed, ok := s.ix.pressed.?; ok {
-			s.ix.pressed = nil
-			if over && hit == pressed { lg_activate(s, hit) }
-		}
-	}
-}
-
-@(private = "file")
-lg_is_move_node :: proc(s: ^Logic_Gameplay_State, node: int) -> bool {
-	for move_node in s.move_nodes[:s.move_node_count] {
-		if move_node == node { return true }
-	}
-	return false
-}
-
-@(private = "file")
 lg_activate :: proc(s: ^Logic_Gameplay_State, node: int) {
 	if s.paused {
 		if node == s.pause_node { s.paused = false }
@@ -407,33 +287,6 @@ lg_tile_rect :: proc(box: shared.Rect, count, index: int) -> shared.Rect {
 	total := f32(count) * w + f32(max(count - 1, 0)) * GP_TILE_GAP
 	x := box.x + (box.w - total) / 2 + f32(index) * (w + GP_TILE_GAP)
 	return {x, box.y + GP_TILE_TOP_INSET, w, GP_TILE_H}
-}
-
-lg_moves_scroll_max :: proc(s: ^Logic_Gameplay_State) -> f32 {
-	return max(gp_moves_content_height(s.move_node_count) - gp_moves_view_rect(s.origin_x).h, 0)
-}
-
-lg_history_scroll_max :: proc(s: ^Logic_Gameplay_State) -> f32 {
-	return max(
-		gp_history_content_height(s.workspace.entry_count) - gp_history_view_rect(s.origin_x).h,
-		0,
-	)
-}
-
-// Whether `node` is `at` or inside it.
-@(private = "file")
-lg_subtree_has :: proc(f: ^logic.Formula, at, node: logic.Formula_Id, depth: int) -> bool {
-	if at == node { return true }
-	if at < 0 || int(at) >= f.count || depth > logic.MAX_NODES { return false }
-	#partial switch n in f.nodes[at] {
-	case logic.Not: return lg_subtree_has(f, n.operand, node, depth + 1)
-	case logic.Bin:
-		return(
-				lg_subtree_has(f, n.left, node, depth + 1) ||
-				lg_subtree_has(f, n.right, node, depth + 1) \
-			)
-	}
-	return false
 }
 
 // Whether the selection is the whole formula (always, before a start loads).

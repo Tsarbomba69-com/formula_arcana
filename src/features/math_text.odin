@@ -127,7 +127,7 @@ math_layout :: proc(
 
 // gp_text with stacked fractions. (x, y) and `align` mean the same as in gp_text.
 gp_math_text :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	text: string,
 	x, y, size: f32,
 	color: shared.Color,
@@ -155,13 +155,13 @@ gp_math_text :: proc(
 	}
 }
 
-gp_math_measure :: proc(v: ^Gp_View, text: string, size: f32, font: shared.Font_Id) -> f32 {
+gp_math_measure :: proc(v: ^Painter, text: string, size: f32, font: shared.Font_Id) -> f32 {
 	return math_layout(v.r.measure_text, v.scale, text, size, font).width
 }
 
 // gp_fit for gp_math_text.
 gp_math_fit :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	text: string,
 	size, max_w, min_size: f32,
 	font: shared.Font_Id,

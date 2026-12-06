@@ -115,3 +115,41 @@ given_no_node_when_its_part_is_asked_then_there_is_none :: proc(t: ^testing.T) {
 	_, ok = part_span(f, {}, f.root)
 	testing.expect(t, !ok, "no tiles")
 }
+
+@(test)
+given_two_nodes_when_asked_if_one_is_under_the_other_then_only_descendants_are :: proc(
+	t: ^testing.T,
+) {
+	f, _ := parse_formula("¬(p ∨ q) ∧ r")
+	tiles := formula_tiles(f)
+	not_node := tiles.items[0].node // ¬
+	or_node := tiles.items[tile_index(&tiles, "∨")].node
+	p_node := tiles.items[tile_index(&tiles, "p")].node
+	r_node := tiles.items[tile_index(&tiles, "r")].node
+	testing.expect(t, subtree_has(f, f.root, p_node), "p is under the root")
+	testing.expect(t, subtree_has(f, not_node, p_node), "p is under ¬, through ∨")
+	testing.expect(t, subtree_has(f, or_node, or_node), "a node is in its own subtree")
+	testing.expect(t, !subtree_has(f, not_node, r_node), "r is beside ¬, not under it")
+	testing.expect(t, !subtree_has(f, p_node, or_node), "a parent is not under its child")
+	testing.expect(t, !subtree_has(f, NO_FORMULA, p_node), "no node holds nothing")
+	testing.expect(t, !subtree_has(f, Formula_Id(f.count), p_node), "past the arena")
+}
+
+@(test)
+given_a_subformula_when_its_tiles_are_asked_then_its_own_brackets_are_included :: proc(
+	t: ^testing.T,
+) {
+	f, _ := parse_formula("(p ∨ q) ∧ r")
+	tiles := formula_tiles(f)
+	or_node := tiles.items[tile_index(&tiles, "∨")].node
+	span, ok := subtree_span(f, tiles, or_node)
+	testing.expect(t, ok, "p ∨ q has tiles")
+	testing.expect_value(t, span, [2]int{0, 4}) // ( p ∨ q )
+	span, ok = subtree_span(f, tiles, f.root)
+	testing.expect(t, ok, "the root has tiles")
+	testing.expect_value(t, span, [2]int{0, tiles.count - 1})
+	_, ok = subtree_span(f, tiles, NO_FORMULA)
+	testing.expect(t, !ok, "no node")
+	_, ok = subtree_span(f, {}, f.root)
+	testing.expect(t, !ok, "no tiles")
+}

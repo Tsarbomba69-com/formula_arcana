@@ -337,7 +337,7 @@ lg_find_distribution :: proc(
 	if int(at) < 0 || int(at) >= f.count { return }
 	outer := f.nodes[at].(logic.Bin) or_return
 	inner := f.nodes[outer.right].(logic.Bin) or_return
-	factor := lg_subtree_tiles(&f, &tiles, outer.left) or_return
+	factor := logic.subtree_span(f, tiles, outer.left) or_return
 	connective := -1
 	for i in factor[1] + 1 ..< tiles.count {
 		if tiles.items[i].kind == .Connective && tiles.items[i].node == at {
@@ -347,8 +347,8 @@ lg_find_distribution :: proc(
 	}
 	if connective < 0 { return }
 	d.factor = {factor[0], connective}
-	d.targets[0] = lg_subtree_tiles(&f, &tiles, inner.left) or_return
-	d.targets[1] = lg_subtree_tiles(&f, &tiles, inner.right) or_return
+	d.targets[0] = logic.subtree_span(f, tiles, inner.left) or_return
+	d.targets[1] = logic.subtree_span(f, tiles, inner.right) or_return
 	return d, true
 }
 
@@ -367,38 +367,6 @@ lg_inverse_distribution :: proc(before, after: logic.Formula) -> (at: logic.Form
 		}
 	}
 	return
-}
-
-// First and last tile of subformula `root` (its brackets included).
-@(private = "file")
-lg_subtree_tiles :: proc(
-	f: ^logic.Formula,
-	tiles: ^logic.Tile_List,
-	root: logic.Formula_Id,
-) -> (
-	span: [2]int,
-	ok: bool,
-) {
-	inside: [logic.MAX_NODES]bool
-	mark :: proc(f: ^logic.Formula, id: logic.Formula_Id, inside: ^[logic.MAX_NODES]bool) {
-		if int(id) < 0 || int(id) >= f.count || inside[id] { return }
-		inside[id] = true
-		#partial switch n in f.nodes[id] {
-		case logic.Not: mark(f, n.operand, inside)
-		case logic.Bin:
-			mark(f, n.left, inside)
-			mark(f, n.right, inside)
-		}
-	}
-	mark(f, root, &inside)
-	span = {-1, -1}
-	for i in 0 ..< tiles.count {
-		node := tiles.items[i].node
-		if int(node) < 0 || int(node) >= f.count || !inside[node] { continue }
-		if span[0] < 0 { span[0] = i }
-		span[1] = i
-	}
-	return span, span[0] >= 0
 }
 
 // ALGEBRA's Distribute, for LOGIC tiles: each pass lifts a copy of the factor

@@ -285,7 +285,7 @@ gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animat
 // The rewind look over the formula box, shared by both gameplay screens: a
 // cool tint, scanlines drifting up, and « REWINDING · CAPTION.
 gp_draw_rewind_overlay_at :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	box: shared.Rect,
 	elapsed, duration: f32,
 	caption: string,

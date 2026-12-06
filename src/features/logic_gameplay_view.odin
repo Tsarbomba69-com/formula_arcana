@@ -27,31 +27,18 @@ import "core:fmt"
 // Draws nothing when the tree is empty.
 draw_logic_gameplay :: proc(s: ^Logic_Gameplay_State, ctx: Context) {
 	if s.tree.count == 0 { return }
-	v := Gp_View {
+	v := Painter {
 		r     = ctx.renderer,
 		scale = ctx.viewport.scale,
 		size  = ctx.viewport.size,
 	}
-	frame := Gp_Frame {
-		origin_x     = s.origin_x,
-		design       = s.design,
-		run          = s.run,
-		fonts        = s.fonts,
-		background   = s.background,
-		elapsed      = s.elapsed,
-		paused       = s.paused,
-		pause_rect   = s.tree.nodes[s.pause_node].rect,
-		pause_visual = core.button_visual(s.ix, s.pause_node),
-	}
-	gp_draw_background(&v, frame)
-	gp_draw_header(&v, frame)
-	gp_draw_stats(&v, frame)
+	draw_screen_chrome(&v, &s.frame)
 	lg_draw_title(&v, s)
 	lg_draw_moves_panel(&v, s)
 	lg_draw_formula_panel(&v, s)
 	lg_draw_goal_panel(&v, s)
 	lg_draw_history_panel(&v, s)
-	if s.paused { gp_draw_pause_veil(&v, frame) }
+	if s.paused { draw_screen_pause(&v, &s.frame) }
 }
 
 LG_HINT_ROOT :: "Click a symbol to select the part it belongs to."
@@ -64,7 +51,7 @@ lg_solved :: proc(s: ^Logic_Gameplay_State) -> bool {
 }
 
 @(private = "file")
-lg_draw_title :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_title :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	ox := s.origin_x
 	title_size := gp_fit(v, s.puzzle.title, 26, 640, 16, s.fonts.display)
 	gp_text(v, s.puzzle.title, ox + 32, 210, title_size, GP_TEXT, s.fonts.display)
@@ -77,7 +64,7 @@ lg_draw_title :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 // ---- Left: valid transformations -----------------------------------------------
 
 @(private = "file")
-lg_draw_moves_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_moves_panel :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	w := &s.workspace
 	p := gp_rect_moves(s.origin_x)
 	gp_panel(v, p)
@@ -107,7 +94,7 @@ lg_draw_moves_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 			lg_draw_move_card(v, s, current, index)
 		}
 		gp_end_panel_clip(v)
-		if scroll_max := lg_moves_scroll_max(s); scroll_max > 0 {
+		if scroll_max := max_moves_scroll(&s.frame); scroll_max > 0 {
 			view := gp_moves_view_rect(s.origin_x)
 			track := shared.Rect{view.x + view.w - GP_SCROLLBAR_W, view.y, GP_SCROLLBAR_W, view.h}
 			thumb := gp_scrollbar_thumb(
@@ -127,7 +114,7 @@ lg_draw_moves_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 
 @(private = "file")
 lg_draw_move_card :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	s: ^Logic_Gameplay_State,
 	current: logic.Formula,
 	index: int,
@@ -187,7 +174,7 @@ lg_draw_move_card :: proc(
 // ---- Center: current formula, preview, apply -----------------------------------
 
 @(private = "file")
-lg_draw_formula_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_formula_panel :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	w := &s.workspace
 	p := gp_rect_formula(s.origin_x)
 	gp_panel(v, p)
@@ -241,7 +228,7 @@ lg_draw_formula_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 }
 
 @(private = "file")
-lg_draw_tiles :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_tiles :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	for i in 0 ..< s.tile_node_count {
 		node := s.tile_nodes[i]
 		r := s.tree.nodes[node].rect
@@ -277,7 +264,7 @@ lg_tile_colors :: proc(kind: logic.Tile_Kind) -> (glyph, fill: shared.Color, has
 // One tile in `r` at `alpha` (0 … 1); `glyph_scale` shrinks the glyph (melts).
 @(private = "file")
 lg_draw_tile :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	s: ^Logic_Gameplay_State,
 	tile: logic.Tile,
 	r: shared.Rect,
@@ -311,7 +298,7 @@ lg_draw_tile :: proc(
 // logic_animation_frame puts it. Forward, tiles that come and go fade, under
 // the rule's name; rewinding, they melt, under « REWINDING.
 @(private = "file")
-lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rect) {
+lg_draw_animation :: proc(v: ^Painter, s: ^Logic_Gameplay_State, box: shared.Rect) {
 	a := s.animation
 	time := logic_animation_time(a)
 	rewinding := a.playback == .Rewind
@@ -367,7 +354,7 @@ lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rec
 // through the renderer's melt effect when it has layers, else as rects.
 @(private = "file")
 lg_draw_melting_tile :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	s: ^Logic_Gameplay_State,
 	item: Logic_Animation_Tile,
 	time: f32,
@@ -422,7 +409,7 @@ lg_tile_seed :: proc(tile: logic.Tile) -> u32 {
 }
 
 @(private = "file")
-lg_draw_preview :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, p: shared.Rect, solved: bool) {
+lg_draw_preview :: proc(v: ^Painter, s: ^Logic_Gameplay_State, p: shared.Rect, solved: bool) {
 	w := &s.workspace
 	x := p.x + 24
 	heading, result: string
@@ -482,7 +469,7 @@ lg_draw_preview :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, p: shared.Rect, s
 // ---- Bottom center: the goal and the hint ------------------------------------------
 
 @(private = "file")
-lg_draw_goal_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_goal_panel :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	p := gp_rect_goal(s.origin_x)
 	gp_panel(v, p)
 	x := p.x + 24
@@ -510,7 +497,7 @@ lg_draw_goal_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 // ---- Right: history -----------------------------------------------------------------
 
 @(private = "file")
-lg_draw_history_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
+lg_draw_history_panel :: proc(v: ^Painter, s: ^Logic_Gameplay_State) {
 	w := &s.workspace
 	ox := s.origin_x
 	p := gp_rect_history(ox)
@@ -540,7 +527,7 @@ lg_draw_history_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 		lg_draw_history_card(v, s, i)
 	}
 	gp_end_panel_clip(v)
-	if scroll_max := lg_history_scroll_max(s); scroll_max > 0 {
+	if scroll_max := max_history_scroll(&s.frame, s.workspace.entry_count); scroll_max > 0 {
 		track := shared.Rect{view.x + view.w - GP_SCROLLBAR_W, view.y, GP_SCROLLBAR_W, view.h}
 		thumb := gp_scrollbar_thumb(
 			track,
@@ -558,7 +545,7 @@ lg_draw_history_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 }
 
 @(private = "file")
-lg_draw_history_card :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, index: int) {
+lg_draw_history_card :: proc(v: ^Painter, s: ^Logic_Gameplay_State, index: int) {
 	w := &s.workspace
 	r := gp_history_card_rect(s.origin_x, index)
 	r.y -= s.history_scroll_y
@@ -618,7 +605,7 @@ lg_draw_history_card :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, index: int) 
 
 @(private = "file")
 lg_draw_button :: proc(
-	v: ^Gp_View,
+	v: ^Painter,
 	s: ^Logic_Gameplay_State,
 	node: int,
 	label: string,

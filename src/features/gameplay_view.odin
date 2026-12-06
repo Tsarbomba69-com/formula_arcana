@@ -4,101 +4,32 @@ import "../algebra"
 import "../core"
 import "../shared"
 import "core:fmt"
-import "core:math"
 
 // ============================================================================
-// Painter primitives
+// The Transformation screen's drawing. The painter is painter.odin; the frame
+// around the panels is screen_frame_view.odin.
 // ============================================================================
 
+// The painter, with the Transformation screen's state for its own drawing.
 Gp_View :: struct {
-	s:     ^Gameplay_State,
-	r:     shared.Renderer,
-	scale: f32,
-	size:  shared.Vec2, // real window pixels
+	using painter: Painter,
+	s:             ^Gameplay_State,
 }
 
-// ---- Palette ----------------------------------------------------------------
-
-GP_BG :: shared.Color{5, 12, 19, 255}
-GP_BAR :: shared.Color{7, 18, 27, 245}
-GP_PANEL :: shared.Color{8, 22, 32, 238}
-GP_PANEL_BORDER :: shared.Color{24, 62, 72, 255}
-GP_DIVIDER :: shared.Color{22, 52, 62, 255}
-GP_CARD :: shared.Color{9, 30, 40, 255}
-GP_CARD_BORDER :: shared.Color{22, 58, 68, 255}
-GP_TEXT :: shared.Color{214, 228, 232, 255}
-GP_MUTED :: shared.Color{122, 150, 158, 255}
-GP_DISABLED :: shared.Color{70, 92, 98, 255}
-GP_TEAL :: shared.Color{72, 214, 204, 255}
-GP_TEAL_SOFT :: shared.Color{126, 226, 216, 255}
-GP_TEAL_DIM :: shared.Color{34, 120, 124, 255}
-GP_TEAL_FILL :: shared.Color{14, 62, 68, 255}
-GP_GREEN :: shared.Color{62, 216, 140, 255}
-GP_AMBER :: shared.Color{232, 152, 92, 255}
-GP_AMBER_DIM :: shared.Color{190, 118, 64, 255}
-GP_TILE_CONST :: shared.Color{58, 38, 30, 255}
-GP_TILE_OP :: shared.Color{16, 56, 52, 255}
-GP_OP_TEXT :: shared.Color{104, 226, 172, 255}
-GP_VAR :: shared.Color{96, 206, 255, 255}
-GP_VEIL :: shared.Color{2, 6, 10, 170}
 
 draw_gameplay :: proc(s: ^Gameplay_State, ctx: Context) {
 	if s.tree.count == 0 { return }
 	v := Gp_View {
-		s     = s,
-		r     = ctx.renderer,
-		scale = ctx.viewport.scale,
-		size  = ctx.viewport.size,
+		painter = {r = ctx.renderer, scale = ctx.viewport.scale, size = ctx.viewport.size},
+		s = s,
 	}
-	frame := gp_frame_of(s)
-	gp_draw_background(&v, frame)
-	gp_draw_header(&v, frame)
-	gp_draw_stats(&v, frame)
+	draw_screen_chrome(&v, &s.frame)
 	gp_draw_title(&v)
 	gp_draw_moves_panel(&v)
 	gp_draw_formula_panel(&v)
 	gp_draw_goal_panel(&v)
 	gp_draw_history_panel(&v)
-	if s.paused { gp_draw_pause_veil(&v, frame) }
-}
-
-// What the header, stats bar and pause veil show: shared by the
-// Transformation and LOGIC screens, which fill it from their own state.
-Gp_Frame :: struct {
-	origin_x:     f32,
-	design:       shared.Vec2,
-	run:          Run_Info,
-	fonts:        Gameplay_Fonts,
-	background:   shared.Texture_Id,
-	elapsed:      f32,
-	paused:       bool,
-	pause_rect:   shared.Rect,
-	pause_visual: core.Button_Visual,
-}
-
-gp_frame_of :: proc(s: ^Gameplay_State) -> Gp_Frame {
-	return {
-		origin_x = s.origin_x,
-		design = s.design,
-		run = s.run,
-		fonts = s.fonts,
-		background = s.background,
-		elapsed = s.elapsed,
-		paused = s.paused,
-		pause_rect = s.tree.nodes[s.pause_node].rect,
-		pause_visual = core.button_visual(s.ix, s.pause_node),
-	}
-}
-
-gp_text_width :: proc(
-	measure: shared.Measure_Text,
-	scale: f32,
-	text: string,
-	size: f32,
-	font: shared.Font_Id,
-) -> f32 {
-	if measure == nil { return f32(len(text)) * size * 0.55 } 	// layout still works without a renderer
-	return measure(text, i32(size * scale), font) / scale
+	if s.paused { draw_screen_pause(&v, &s.frame) }
 }
 
 gp_tab_rects :: proc(ox: f32) -> (rects: [Category]shared.Rect) {
@@ -110,62 +41,6 @@ gp_tab_rects :: proc(ox: f32) -> (rects: [Category]shared.Rect) {
 		x += GP_TAB_WIDTHS[category] + 8
 	}
 	return
-}
-
-gp_draw_background :: proc(v: ^Gp_View, f: Gp_Frame) {
-	full := shared.Rect{0, 0, v.size.x, v.size.y}
-	v.r.fill_rect(full, GP_BG)
-	if f.background != shared.INVALID_TEXTURE_ID {
-		v.r.draw_texture(f.background, full, {255, 255, 255, 38})
-	}
-}
-
-gp_draw_header :: proc(v: ^Gp_View, f: Gp_Frame) {
-	s := f
-	ox := s.origin_x
-	design_w := s.design.x
-	gp_fill(v, {0, 0, design_w, GP_HEADER_H}, GP_BAR)
-	gp_hline(v, 0, GP_HEADER_H - 1, design_w, GP_DIVIDER)
-
-	gp_ring(v, ox + 65, 38, 16, 2, GP_AMBER)
-	gp_text(v, "FORMULA ARCANA", ox + 97, 37, 19, GP_TEXT, s.fonts.display)
-
-	buf: [64]u8
-	gp_text(v, format_mode_tag(s.run, buf[:]), ox + 1392, 38, 14, GP_TEAL, s.fonts.mono, .End)
-}
-
-gp_draw_stats :: proc(v: ^Gp_View, f: Gp_Frame) {
-	s := f
-	ox := s.origin_x
-	gp_fill(v, {0, GP_HEADER_H, s.design.x, GP_STATS_BOTTOM - GP_HEADER_H}, GP_BAR)
-	gp_hline(v, 0, GP_STATS_BOTTOM - 1, s.design.x, GP_DIVIDER)
-
-	buf: [64]u8
-	left, bar_w := ox + 56, f32(380)
-	gp_text(v, format_round(s.run, buf[:]), left, 116, 13, GP_TEAL, s.fonts.mono)
-	gp_text(v, format_progress(s.run, buf[:]), left + bar_w, 116, 13, GP_MUTED, s.fonts.mono, .End)
-	gp_fill(v, {left, 132, bar_w, 5}, GP_DIVIDER)
-	gp_fill(v, {left, 132, bar_w * progress_fraction(s.run), 5}, GP_GREEN)
-
-	gp_text(v, "SCORE", ox + 652, 107, 12, GP_MUTED, s.fonts.mono)
-	gp_text(v, format_score(s.run.score, buf[:]), ox + 652, 132, 21, GP_TEAL_SOFT, s.fonts.mono)
-	gp_text(v, "STREAK", ox + 826, 107, 12, GP_MUTED, s.fonts.mono)
-	gp_text(v, format_streak(s.run.streak, buf[:]), ox + 826, 132, 21, GP_OP_TEXT, s.fonts.mono)
-	gp_text(v, "TIME", ox + 1001, 107, 12, GP_MUTED, s.fonts.mono)
-	gp_text(v, format_time(s.elapsed, buf[:]), ox + 1001, 132, 21, GP_AMBER, s.fonts.mono)
-
-	// Pause button: two bars; amber while paused.
-	r := s.pause_rect
-	border := s.paused ? GP_AMBER : GP_AMBER_DIM
-	fill := shared.Color{10, 30, 40, 255}
-	#partial switch s.pause_visual {
-	case .Hover, .Focused: fill = {16, 44, 56, 255}
-	case .Pressed: fill = {6, 20, 28, 255}
-	}
-	gp_box(v, r, fill, border, 1.5)
-	bar_h := r.h * 0.42
-	gp_fill(v, {r.x + r.w * 0.34, r.y + (r.h - bar_h) / 2, 4, bar_h}, GP_TEXT)
-	gp_fill(v, {r.x + r.w * 0.58, r.y + (r.h - bar_h) / 2, 4, bar_h}, GP_TEXT)
 }
 
 gp_draw_title :: proc(v: ^Gp_View) {
@@ -236,7 +111,7 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 			gp_draw_move_card(v, &eq, index)
 		}
 		gp_end_panel_clip(v)
-		if gp_moves_scroll_max(s) > 0 {
+		if max_moves_scroll(&s.frame) > 0 {
 			gp_draw_scrollbar(v, gp_moves_scrollbar_track(s), gp_moves_scrollbar_thumb(s))
 		}
 	}
@@ -624,7 +499,7 @@ gp_draw_history_panel :: proc(v: ^Gp_View) {
 		gp_draw_history_card(v, i, i)
 	}
 	gp_end_panel_clip(v)
-	if gp_history_scroll_max(s) > 0 {
+	if max_history_scroll(&s.frame, s.workspace.entry_count) > 0 {
 		gp_draw_scrollbar(v, gp_history_scrollbar_track(s), gp_history_scrollbar_thumb(s))
 	}
 
@@ -692,114 +567,3 @@ gp_draw_footer_button :: proc(v: ^Gp_View, node: int, label: string, enabled: bo
 }
 
 // ---- Pause --------------------------------------------------------------------------
-
-gp_draw_pause_veil :: proc(v: ^Gp_View, f: Gp_Frame) {
-	s := f
-	v.r.fill_rect({0, GP_STATS_BOTTOM * v.scale, v.size.x, v.size.y}, GP_VEIL)
-	p := gp_rect_formula(s.origin_x)
-	cx, cy := p.x + p.w / 2, p.y + p.h / 2
-	gp_text(v, "PAUSED", cx, cy - 8, 40, GP_TEXT, s.fonts.display, .Center)
-	gp_text(v, "Click the pause button to resume", cx, cy + 30, 15, GP_MUTED, s.fonts.ui, .Center)
-	// Keep the pause button itself readable and obviously clickable.
-	gp_draw_stats_pause_only(v, f)
-}
-
-gp_draw_stats_pause_only :: proc(v: ^Gp_View, f: Gp_Frame) {
-	r := f.pause_rect
-	gp_box(v, r, {16, 44, 56, 255}, GP_AMBER, 1.5)
-	bar_h := r.h * 0.42
-	gp_fill(v, {r.x + r.w * 0.34, r.y + (r.h - bar_h) / 2, 4, bar_h}, GP_TEXT)
-	gp_fill(v, {r.x + r.w * 0.58, r.y + (r.h - bar_h) / 2, 4, bar_h}, GP_TEXT)
-}
-
-gp_scaled :: proc(v: ^Gp_View, r: shared.Rect) -> shared.Rect {
-	k := v.scale
-	return {r.x * k, r.y * k, r.w * k, r.h * k}
-}
-
-gp_draw_scrollbar :: proc(v: ^Gp_View, track, thumb: shared.Rect) {
-	gp_fill(v, track, {5, 14, 21, 255})
-	gp_box(v, thumb, GP_TEAL_DIM, GP_TEAL)
-}
-
-gp_begin_panel_clip :: proc(v: ^Gp_View, r: shared.Rect) {
-	if v.r.begin_clip != nil { v.r.begin_clip(gp_scaled(v, r)) }
-}
-
-gp_end_panel_clip :: proc(v: ^Gp_View) {
-	if v.r.end_clip != nil { v.r.end_clip() }
-}
-
-gp_fill :: proc(v: ^Gp_View, r: shared.Rect, c: shared.Color) {
-	v.r.fill_rect(gp_scaled(v, r), c)
-}
-
-gp_outline :: proc(v: ^Gp_View, r: shared.Rect, thickness: f32, c: shared.Color) {
-	v.r.outline_rect(gp_scaled(v, r), thickness * v.scale, c)
-}
-
-gp_box :: proc(v: ^Gp_View, r: shared.Rect, fill, border: shared.Color, thickness: f32 = 1) {
-	gp_fill(v, r, fill)
-	gp_outline(v, r, thickness, border)
-}
-
-gp_hline :: proc(v: ^Gp_View, x, y, w: f32, c: shared.Color) {
-	gp_fill(v, {x, y, w, 1}, c)
-}
-
-// No circle primitive exists, so a ring is a polyline of small squares.
-gp_ring :: proc(v: ^Gp_View, cx, cy, radius, thick: f32, c: shared.Color) {
-	STEPS :: 72
-	for i in 0 ..< STEPS {
-		a := f32(i) / STEPS * 2 * math.PI
-		gp_fill(
-			v,
-			{
-				cx + math.cos(a) * radius - thick / 2,
-				cy + math.sin(a) * radius - thick / 2,
-				thick,
-				thick,
-			},
-			c,
-		)
-	}
-}
-
-gp_measure :: proc(v: ^Gp_View, text: string, size: f32, font: shared.Font_Id) -> f32 {
-	return gp_text_width(v.r.measure_text, v.scale, text, size, font)
-}
-
-// (x, y) = anchor point; y is the vertical CENTRE of the line. `align` says what x means.
-gp_text :: proc(
-	v: ^Gp_View,
-	text: string,
-	x, y, size: f32,
-	color: shared.Color,
-	font: shared.Font_Id,
-	align: core.Alignment = .Start,
-) {
-	if len(text) == 0 { return }
-	px := x
-	switch align {
-	case .Start:
-	case .Center: px = x - gp_measure(v, text, size, font) / 2
-	case .End: px = x - gp_measure(v, text, size, font)
-	}
-	v.r.draw_text(text, {px * v.scale, (y - size / 2) * v.scale}, i32(size * v.scale), color, font)
-}
-
-// Largest size <= `size` (never below `min_size`) at which `text` fits in `max_w`.
-gp_fit :: proc(
-	v: ^Gp_View,
-	text: string,
-	size, max_w, min_size: f32,
-	font: shared.Font_Id,
-) -> f32 {
-	fs := size
-	for fs > min_size && gp_measure(v, text, fs, font) > max_w { fs -= 1 }
-	return fs
-}
-
-gp_panel :: proc(v: ^Gp_View, r: shared.Rect) {
-	gp_box(v, r, GP_PANEL, GP_PANEL_BORDER)
-}

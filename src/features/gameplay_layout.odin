@@ -80,60 +80,30 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	// Gameplay uses the painter below for its visuals, but keeps a small UI tree
 	// for hit testing and keyboard focus. Build that tree here because the
 	// visible controls depend on the current workspace (move and token counts).
-	s.viewport = ctx.viewport
-	s.design = ctx.viewport.size / max(ctx.viewport.scale, 0.001)
-	s.origin_x = max((s.design.x - shared.DESIGN_W) / 2, 0)
-	s.measure = ctx.renderer.measure_text
-	s.tree = {}
-	s.move_node_count = 0
+	begin_screen_layout(&s.frame, ctx)
 	s.tile_node_count = 0
-	s.apply_node = 0
-	s.undo_node = 0
-	s.restart_node = 0
-	s.pause_node = 0
 	s.tab_nodes = {}
 
 	// Add interactive nodes in drawing order. Rectangles are in design units;
 	// the painter reads these same rectangles and scales them for the renderer.
-	for i in 0 ..< min(s.workspace.moves.count, algebra.MAX_MOVES) {
-		node := core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Move_Card)})
-		s.move_nodes[i] = node
-		s.move_node_count += 1
-	}
+	add_screen_cards(&s.frame, min(s.workspace.moves.count, algebra.MAX_MOVES))
 	s.tokens = algebra.tokenize(workspace_current(&s.workspace))
 	for i in 0 ..< min(s.tokens.count, algebra.MAX_TOKENS) {
-		node := core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Term_Tile)})
+		node := core.ui_add(&s.tree, core.Button{action = int(Screen_Action.Tile)})
 		s.tile_nodes[i] = node
 		s.tile_node_count += 1
 	}
 	gp_assert_tile_mapping(s)
 	gameplay_sync_selection(s)
-	s.apply_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Apply)})
-	s.undo_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Undo)})
-	s.restart_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Restart)})
-	s.pause_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Pause)})
-	s.hint_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Hint)})
+	add_screen_buttons(&s.frame)
 	for category in Category {
 		s.tab_nodes[category] = core.ui_add(
 			&s.tree,
-			core.Button{action = int(Gameplay_Action.Category_Tab)},
+			core.Button{action = int(Screen_Action.Category_Tab)},
 		)
 	}
 
-	for index in 0 ..< s.move_node_count {
-		s.tree.nodes[s.move_nodes[index]].rect = gp_move_card_rect(
-			s.origin_x,
-			index,
-			s.move_node_count,
-		)
-	}
-	moves_view := gp_moves_view_rect(s.origin_x)
-	moves_content_h := gp_moves_content_height(s.move_node_count)
-	s.moves_scroll_y = clamp(s.moves_scroll_y, 0, max(moves_content_h - moves_view.h, 0))
-	core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], s.moves_scroll_y)
-	history_view := gp_history_view_rect(s.origin_x)
-	history_content_h := gp_history_content_height(s.workspace.entry_count)
-	s.history_scroll_y = clamp(s.history_scroll_y, 0, max(history_content_h - history_view.h, 0))
+	clamp_screen_history(&s.frame, s.workspace.entry_count)
 	box := gp_rect_formula_box(s.origin_x)
 	if s.tile_node_count > 0 {
 		tile_w := gp_formula_tile_width(box, s.tile_node_count)
@@ -142,11 +112,6 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 			s.tree.nodes[s.tile_nodes[i]].rect = gp_formula_tile_rect(box, s.tile_node_count, i)
 		}
 	}
-	s.tree.nodes[s.apply_node].rect = gp_rect_apply(s.origin_x)
-	s.tree.nodes[s.undo_node].rect = gp_rect_undo(s.origin_x)
-	s.tree.nodes[s.restart_node].rect = gp_rect_restart(s.origin_x)
-	s.tree.nodes[s.pause_node].rect = gp_rect_pause(s.origin_x)
-	s.tree.nodes[s.hint_node].rect = gp_rect_hint(s.origin_x)
 	tabs := gp_tab_rects(s.origin_x)
 	for category in Category {
 		s.tree.nodes[s.tab_nodes[category]].rect = tabs[category]
@@ -264,17 +229,6 @@ gp_history_content_height :: proc(count: int) -> f32 {
 	return max(f32(count) * GP_HISTORY_CARD_STEP - GP_HISTORY_CONTENT_TAIL, 0)
 }
 
-gp_moves_scroll_max :: proc(s: ^Gameplay_State) -> f32 {
-	return max(gp_moves_content_height(s.move_node_count) - gp_moves_view_rect(s.origin_x).h, 0)
-}
-
-gp_history_scroll_max :: proc(s: ^Gameplay_State) -> f32 {
-	return max(
-		gp_history_content_height(s.workspace.entry_count) - gp_history_view_rect(s.origin_x).h,
-		0,
-	)
-}
-
 gp_moves_scrollbar_track :: proc(s: ^Gameplay_State) -> shared.Rect {
 	view := gp_moves_view_rect(s.origin_x)
 	return {view.x + view.w - GP_SCROLLBAR_W, view.y, GP_SCROLLBAR_W, view.h}
@@ -308,7 +262,7 @@ gp_moves_scrollbar_thumb :: proc(s: ^Gameplay_State) -> shared.Rect {
 		view.h,
 		gp_moves_content_height(s.move_node_count),
 		s.moves_scroll_y,
-		gp_moves_scroll_max(s),
+		max_moves_scroll(&s.frame),
 	)
 }
 
@@ -319,19 +273,19 @@ gp_history_scrollbar_thumb :: proc(s: ^Gameplay_State) -> shared.Rect {
 		view.h,
 		gp_history_content_height(s.workspace.entry_count),
 		s.history_scroll_y,
-		gp_history_scroll_max(s),
+		max_history_scroll(&s.frame, s.workspace.entry_count),
 	)
 }
 
 gp_begin_scrollbar_drag :: proc(s: ^Gameplay_State, position: shared.Vec2) -> bool {
-	if gp_moves_scroll_max(s) > 0 {
+	if max_moves_scroll(&s.frame) > 0 {
 		track := gp_moves_scrollbar_track(s)
 		if shared.contains_point(track, position) {
 			thumb := gp_moves_scrollbar_thumb(s)
 			if !shared.contains_point(thumb, position) {
 				travel := max(track.h - thumb.h, 1)
 				ratio := clamp((position.y - track.y - thumb.h / 2) / travel, 0, 1)
-				gp_set_moves_scroll(s, ratio * gp_moves_scroll_max(s))
+				gp_set_moves_scroll(s, ratio * max_moves_scroll(&s.frame))
 			}
 			s.scroll_drag = .Moves
 			s.scroll_drag_y = position.y
@@ -339,14 +293,17 @@ gp_begin_scrollbar_drag :: proc(s: ^Gameplay_State, position: shared.Vec2) -> bo
 			return true
 		}
 	}
-	if gp_history_scroll_max(s) > 0 {
+	if max_history_scroll(&s.frame, s.workspace.entry_count) > 0 {
 		track := gp_history_scrollbar_track(s)
 		if shared.contains_point(track, position) {
 			thumb := gp_history_scrollbar_thumb(s)
 			if !shared.contains_point(thumb, position) {
 				travel := max(track.h - thumb.h, 1)
 				ratio := clamp((position.y - track.y - thumb.h / 2) / travel, 0, 1)
-				gp_set_history_scroll(s, ratio * gp_history_scroll_max(s))
+				gp_set_history_scroll(
+					s,
+					ratio * max_history_scroll(&s.frame, s.workspace.entry_count),
+				)
 			}
 			s.scroll_drag = .History
 			s.scroll_drag_y = position.y
@@ -362,32 +319,28 @@ gp_update_scrollbar_drag :: proc(s: ^Gameplay_State, pointer_y: f32) {
 		track := gp_moves_scrollbar_track(s)
 		thumb := gp_moves_scrollbar_thumb(s)
 		travel := max(track.h - thumb.h, 1)
-		scroll_delta := (pointer_y - s.scroll_drag_y) * gp_moves_scroll_max(s) / travel
+		scroll_delta := (pointer_y - s.scroll_drag_y) * max_moves_scroll(&s.frame) / travel
 		gp_set_moves_scroll(s, s.scroll_drag_start + scroll_delta)
 	} else if s.scroll_drag == .History {
 		track := gp_history_scrollbar_track(s)
 		thumb := gp_history_scrollbar_thumb(s)
 		travel := max(track.h - thumb.h, 1)
-		scroll_delta := (pointer_y - s.scroll_drag_y) * gp_history_scroll_max(s) / travel
+		scroll_delta :=
+			(pointer_y - s.scroll_drag_y) *
+			max_history_scroll(&s.frame, s.workspace.entry_count) /
+			travel
 		gp_set_history_scroll(s, s.scroll_drag_start + scroll_delta)
 	}
 }
 
 gp_set_moves_scroll :: proc(s: ^Gameplay_State, offset: f32) {
 	previous := s.moves_scroll_y
-	s.moves_scroll_y = clamp(offset, 0, gp_moves_scroll_max(s))
+	s.moves_scroll_y = clamp(offset, 0, max_moves_scroll(&s.frame))
 	core.ui_scroll_nodes_by(&s.tree, s.move_nodes[:s.move_node_count], s.moves_scroll_y - previous)
 }
 
 gp_set_history_scroll :: proc(s: ^Gameplay_State, offset: f32) {
-	s.history_scroll_y = clamp(offset, 0, gp_history_scroll_max(s))
-}
-
-gp_is_move_node :: proc(s: ^Gameplay_State, node: int) -> bool {
-	for move_node in s.move_nodes[:s.move_node_count] {
-		if move_node == node { return true }
-	}
-	return false
+	s.history_scroll_y = clamp(offset, 0, max_history_scroll(&s.frame, s.workspace.entry_count))
 }
 
 gp_rect_formula_box :: proc(ox: f32) -> shared.Rect {

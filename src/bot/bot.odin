@@ -18,7 +18,6 @@ package bot
 // ============================================================================
 
 import "../algebra"
-import "../core"
 import "../features"
 import "../logic"
 import "../shared"
@@ -28,6 +27,11 @@ import "core:strings"
 // Moves explored off the main path at every state on it: 1 = each reachable
 // move; 2 = also every move after each of those.
 BOT_EXPLORE_DEPTH :: 2
+// LOGIC states offer more moves than algebra ones (any part of any formula),
+// so the CI run explores one level less there.
+BOT_LOGIC_EXPLORE_DEPTH :: 1
+// Frames the headed bot lingers on a solved puzzle.
+BOT_LINGER_FRAMES :: 60
 // Frame tick used to advance animations, in seconds.
 BOT_FRAME :: f32(1.0 / 60.0)
 // Glyphs within this many design units count as "in the same place".
@@ -124,11 +128,6 @@ bot_watching :: proc() -> bool {
 	return g_watcher != nil && g_quiet == 0 && g_watcher.status.stop == .None
 }
 
-@(private = "file")
-bot_show :: proc(s: ^features.Gameplay_State) {
-	bot_show_screen(s)
-}
-
 @(private)
 bot_show_screen :: proc(screen: Bot_Screen) {
 	if !bot_watching() { return }
@@ -208,109 +207,12 @@ bot_context :: proc() -> features.Context {
 	}
 }
 
-@(private = "file")
-bot_draw :: proc(s: ^features.Gameplay_State, ctx: features.Context, frame: ^Frame) {
-	frame.count = 0
-	frame.used = 0
-	frame.scale = max(ctx.viewport.scale, 0.001)
-	previous := context.user_ptr
-	context.user_ptr = rawptr(frame)
-	defer context.user_ptr = previous
-	features.draw_gameplay(s, ctx)
-}
-
-// ---- Input (what a player does) -------------------------------------------------
-
-@(private = "file")
-bot_center :: proc(s: ^features.Gameplay_State, node: int) -> shared.Vec2 {
-	r := s.tree.nodes[node].rect
-	return {(r.x + r.w / 2) * s.viewport.scale, (r.y + r.h / 2) * s.viewport.scale}
-}
-
-@(private = "file")
-bot_click :: proc(s: ^features.Gameplay_State, node: int) -> core.Navigation {
-	p := bot_center(s, node)
-	if bot_watching() {
-		// Headed: the cursor glides over (hovering what it passes), presses, releases.
-		status := &g_watcher.status
-		from := status.pointer
-		for i in 1 ..= BOT_GLIDE_FRAMES {
-			t := f32(i) / BOT_GLIDE_FRAMES
-			status.pointer = from + (p - from) * (t * t * (3 - 2 * t))
-			_ = features.update_gameplay(s, {shared.Mouse_Input{position = status.pointer}})
-			bot_show(s)
-		}
-		status.pointer_down = true
-		_ = features.update_gameplay(
-			s,
-			{shared.Mouse_Input{position = p, pressed = true, down = true}},
-		)
-		for _ in 0 ..< BOT_PRESS_FRAMES {
-			_ = features.update_gameplay(s, {shared.Mouse_Input{position = p, down = true}})
-			bot_show(s)
-		}
-		status.pointer_down = false
-		navigation := features.update_gameplay(
-			s,
-			{shared.Mouse_Input{position = p, released = true}},
-		)
-		bot_show(s)
-		return navigation
-	}
-	_ = features.update_gameplay(s, {shared.Mouse_Input{position = p, pressed = true}})
-	return features.update_gameplay(s, {shared.Mouse_Input{position = p, released = true}})
-}
-
-@(private = "file")
-bot_key :: proc(s: ^features.Gameplay_State, key: shared.Nav_Key) {
-	_ = features.update_gameplay(s, {shared.Key_Input{key}})
-	bot_show(s)
-}
-
-@(private = "file")
-bot_tick :: proc(s: ^features.Gameplay_State, dt: f32) {
-	_ = features.update_gameplay(s, {shared.Tick_Input{dt = dt}})
-	bot_show(s)
-}
-
-// Scrolls the moves panel until move card `index` is visible, as a player would.
-@(private = "file")
-bot_reveal_card :: proc(s: ^features.Gameplay_State, index: int) -> bool {
-	view := features.gp_moves_view_rect(s.origin_x)
-	for _ in 0 ..< 32 {
-		r := s.tree.nodes[s.move_nodes[index]].rect
-		center := shared.Vec2{r.x + r.w / 2, r.y + r.h / 2}
-		if shared.contains_point(view, center) { return true }
-		wheel: f32 = center.y > view.y + view.h ? -1 : 1
-		over := shared.Vec2{view.x + view.w / 2, view.y + view.h / 2} * s.viewport.scale
-		_ = features.update_gameplay(s, {shared.Mouse_Input{position = over, wheel = wheel}})
-		if bot_watching() { g_watcher.status.pointer = over }
-		for _ in 0 ..< 4 { bot_show(s) }
-	}
-	return false
-}
-
-// Plays the current animation to its end; false if it never ends.
-@(private = "file")
-bot_settle :: proc(s: ^features.Gameplay_State) -> bool {
-	for _ in 0 ..< 60 * 30 {
-		if s.formula_animation.duration <= 0 { return true }
-		bot_tick(s, BOT_FRAME)
-	}
-	return false
-}
-
 // ---- Helpers --------------------------------------------------------------------
 
-@(private = "file")
+@(private)
 bot_text :: proc(eq: algebra.Equation) -> string {
 	buf: [algebra.LABEL_CAP * 2]u8
 	return strings.clone(algebra.format_equation(eq, buf[:]), context.temp_allocator)
-}
-
-@(private = "file")
-bot_current_text :: proc(s: ^features.Gameplay_State) -> string {
-	return bot_text(features.workspace_current(&s.workspace))
 }
 
 @(private)
@@ -327,6 +229,7 @@ Run :: struct {
 	puzzle: features.Puzzle,
 	form:   features.Goal_Form,
 	target: string, // the goal: inferred ("x = 21") or, for LOGIC, as authored
+	goal:   logic.Formula, // LOGIC: the authored goal, parsed
 	seen:   map[string]bool, // "formula|move" pairs already checked
 	frames: ^[4]Frame, // scratch frames, heap-allocated (they are large)
 }
@@ -417,179 +320,150 @@ bot_expect_continuous :: proc(
 	if diff != "" { bot_fail(run, path, check, "%s: %s", what, diff) }
 }
 
-// ---- Per-state checks ---------------------------------------------------------------
+// ---- Engine oracles: what each screen checks its own way ------------------------
 
+// What the engine makes of move `index` on the current formula, printed.
 @(private = "file")
-bot_check_state :: proc(run: ^Run, s: ^features.Gameplay_State, path: string) {
-	run.report.states += 1
-	w := &s.workspace
-	current := features.workspace_current(w)
-	if !features.workspace_solved(w) {
-		all := algebra.valid_moves(current)
-		if all.count == 0 {
-			bot_fail(
-				run,
-				path,
-				.Dead_End,
-				"%q offers no move but is not solved",
-				bot_text(current),
-			)
-		}
+bot_engine_result :: proc(screen: Bot_Screen, index: int) -> (text: string, ok: bool) {
+	switch s in screen {
+	case ^features.Gameplay_State:
+		w := &s.workspace
+		after, applied := algebra.apply_move(features.workspace_current(w), w.moves.items[index])
+		return bot_text(after), applied
+	case ^features.Logic_Gameplay_State:
+		w := &s.workspace
+		r := logic.apply_move(features.logic_workspace_current(w), w.moves.items[index])
+		return logic_text(r.formula), r.error == .None
 	}
+	return
+}
 
-	// Each tab lists exactly its category's moves; clicking it again clears the filter.
-	g_quiet += 1
-	defer g_quiet -= 1
-	for category in features.Category {
-		probe := new_clone(s^, context.temp_allocator)
-		_ = bot_click(probe, probe.tab_nodes[category])
-		filter, filtered := probe.workspace.filter.?
-		if !filtered || filter != category {
-			bot_fail(run, path, .Filter, "%v tab did not set the filter", category)
-			continue
-		}
-		for m in probe.workspace.moves.items[:probe.workspace.moves.count] {
-			if features.move_category(m.kind) != category {
-				bot_fail(run, path, .Filter, "%v tab lists %v", category, m.kind)
-			}
-		}
-		want := features.workspace_category_move_count(&probe.workspace, category)
-		if probe.workspace.moves.count != want || probe.move_node_count != want {
-			bot_fail(
-				run,
-				path,
-				.Filter,
-				"%v tab lists %d moves (%d cards), expected %d",
-				category,
-				probe.workspace.moves.count,
-				probe.move_node_count,
-				want,
-			)
-		}
-		_ = bot_click(probe, probe.tab_nodes[category])
-		if probe.workspace.filter != nil {
-			bot_fail(run, path, .Filter, "clicking the active %v tab kept the filter", category)
-		}
+// After Apply: history names the move, the move keeps the puzzle's answer,
+// the formula prints and parses back and fits the tiles.
+@(private = "file")
+bot_check_result :: proc(run: ^Run, screen: Bot_Screen, path, name, after_text: string) {
+	switch s in screen {
+	case ^features.Gameplay_State: algebra_check_result(run, s, path, name, after_text)
+	case ^features.Logic_Gameplay_State: logic_check_result(run, s, path, name, after_text)
+	}
+}
+
+// What the forward animation of a move must show besides its edges.
+@(private = "file")
+bot_check_animation :: proc(run: ^Run, screen: Bot_Screen, path, name, after_text: string) {
+	switch s in screen {
+	case ^features.Gameplay_State: algebra_check_animation(run, s, path, after_text)
+	case ^features.Logic_Gameplay_State: logic_check_animation(run, s, path, name)
+	}
+}
+
+// Whether the move just applied plays its own animation (not a placeholder).
+@(private = "file")
+bot_move_animated :: proc(screen: Bot_Screen) -> bool {
+	switch s in screen {
+	case ^features.Gameplay_State: return algebra_move_animated(s)
+	case ^features.Logic_Gameplay_State: return logic_move_animated(s)
+	}
+	return false
+}
+
+// Counts move `index` in the report; returns its kind or law for messages.
+@(private = "file")
+bot_count_move :: proc(run: ^Run, screen: Bot_Screen, index: int) -> string {
+	switch s in screen {
+	case ^features.Gameplay_State:
+		kind := s.workspace.moves.items[index].kind
+		run.report.kinds[kind] += 1
+		return fmt.tprint(kind)
+	case ^features.Logic_Gameplay_State:
+		rule := s.workspace.moves.items[index].rule
+		run.report.rules[rule] += 1
+		return fmt.tprint(rule)
+	}
+	return ""
+}
+
+// The checks on a state itself: no dead end, and the screen's own controls
+// (the Transformation screen's tabs, LOGIC's tile selection).
+@(private = "file")
+bot_check_state :: proc(run: ^Run, screen: Bot_Screen, path: string) {
+	run.report.states += 1
+	switch s in screen {
+	case ^features.Gameplay_State: algebra_check_state(run, s, path)
+	case ^features.Logic_Gameplay_State: logic_check_state(run, s, path)
 	}
 }
 
 // ---- Per-move checks --------------------------------------------------------------
 
-// `s` has a scope and a selected move card; applies it through the Apply button
-// and checks every oracle. On return `s` holds the settled result.
-@(private = "file")
-bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -> bool {
-	w := &s.workspace
-	move := w.moves.items[w.selected_move]
-	before := features.workspace_current(w)
-	before_text := bot_text(before)
-	action := algebra.describe_move(before, move).action
-	path := bot_join(parent, algebra.label_str(&action))
+// `screen` has a scope and a selected move card; applies it through the Apply
+// button and checks every oracle. On return `screen` holds the settled result.
+@(private)
+bot_check_move :: proc(run: ^Run, screen: Bot_Screen, parent: string) -> bool {
+	_, selected := bot_moves(screen)
+	name := bot_move_name(screen, selected)
+	before_text := bot_current_text(screen)
+	path := bot_join(parent, name)
 	if g_watcher != nil { g_watcher.status.path = path }
-	want, want_ok := algebra.apply_move(before, move)
-	step := features.workspace_step(w)
+	want_text, want_ok := bot_engine_result(screen, selected)
+	step := bot_step(screen)
 	run.report.transitions += 1
-	run.report.kinds[move.kind] += 1
+	label := bot_count_move(run, screen, selected)
 
 	still_before := &run.frames[0]
-	bot_draw(s, run.ctx, still_before)
-
-	_ = bot_click(s, s.apply_node)
+	bot_draw(screen, run.ctx, still_before)
+	_ = bot_click(screen, bot_frame(screen).apply_node)
 
 	// Apply commits exactly the selected move.
-	if features.workspace_step(w) != step + 1 {
+	if bot_step(screen) != step + 1 {
 		bot_fail(run, path, .Apply, "Apply on %q did not add a step", before_text)
 		return false
 	}
-	after := features.workspace_current(w)
-	after_text := bot_text(after)
-	if !want_ok || after_text != bot_text(want) {
-		bot_fail(run, path, .Apply, "result %q, the engine says %q", after_text, bot_text(want))
+	after_text := bot_current_text(screen)
+	if !want_ok || after_text != want_text {
+		bot_fail(run, path, .Apply, "result %q, the engine says %q", after_text, want_text)
 	}
-	entry := &w.entries[w.entry_count - 1]
-	if algebra.label_str(&entry.title) != algebra.label_str(&action) {
-		bot_fail(run, path, .Apply, "history reads %q", algebra.label_str(&entry.title))
-	}
-
-	// The move keeps the puzzle's solution.
-	if target, ok := algebra.infer_target(after); !ok || bot_text(target) != run.target {
-		bot_fail(run, path, .Equivalence, "%q no longer solves to %q", after_text, run.target)
-	}
-
-	// Printing then parsing gives the same formula; it fits the tiles.
-	if reparsed, err := features.parse_start(after_text, run.form); err != .None {
-		bot_fail(run, path, .Round_Trip, "%q does not parse back: %v", after_text, err)
-	} else if bot_text(reparsed) != after_text {
-		bot_fail(run, path, .Round_Trip, "%q reparses as %q", after_text, bot_text(reparsed))
-	}
-	if tokens := algebra.tokenize(after); tokens.count >= algebra.MAX_TOKENS {
-		bot_fail(run, path, .Capacity, "%q needs %d+ tiles", after_text, tokens.count)
-	}
+	bot_check_result(run, screen, path, name, after_text)
 
 	// Every move animates, and its edges match the formulas on either side.
-	a := &s.formula_animation
-	_, no_animation := a.payload.(features.Gameplay_No_Animation)
-	animated := a.payload != nil && !no_animation && a.duration > 0
+	origin_x := bot_frame(screen).origin_x
+	animated := bot_move_animated(screen)
 	if !animated {
-		bot_fail(run, path, .Animated, "%v on %q plays no animation", move.kind, before_text)
+		bot_fail(run, path, .Animated, "%s on %q plays no animation", label, before_text)
 	} else {
-		if balance, is_balance := a.payload.(features.Gameplay_Balance_Animation);
-		   is_balance && balance.merge_lo >= 0 {
-			// The merged term absorbs the chip, so it must change as a whole ("2x" →
-			// "1/2x" keeps its x tile, but not every tile).
-			unchanged := true
-			for k in balance.merge_lo ..= balance.merge_hi {
-				if balance.alignment.source_to_result[k] < 0 { unchanged = false }
-			}
-			// A flipped sign changes the term too: "2x" → "−2x" keeps both tiles.
-			if first := balance.alignment.source_to_result[balance.merge_lo];
-			   unchanged && first > 0 {
-				sign := balance.result_tokens.items[first - 1]
-				is_sign :=
-					algebra.label_str(&sign.text) == "+" || algebra.label_str(&sign.text) == "−"
-				if sign.kind == .Operator &&
-				   is_sign &&
-				   !balance.alignment.result_matched[first - 1] {
-					unchanged = false
-				}
-			}
-			if unchanged {
-				bot_fail(
-					run,
-					path,
-					.Merge_Target,
-					"the chip merges into tiles %d..%d, which are unchanged in %q",
-					balance.merge_lo,
-					balance.merge_hi,
-					after_text,
-				)
-			}
-		}
+		bot_check_animation(run, screen, path, name, after_text)
 		first := &run.frames[1]
-		bot_draw(s, run.ctx, first)
+		bot_draw(screen, run.ctx, first)
 		bot_expect_continuous(
 			run,
 			path,
 			.Start_Continuity,
 			"first frame vs before",
-			s.origin_x,
+			origin_x,
 			first,
 			still_before,
 		)
 		for fraction in ([?]f32{0.25, 0.5, 0.75}) {
-			for a.duration > 0 && a.elapsed < a.duration * fraction { bot_tick(s, BOT_FRAME) }
-			bot_draw(s, run.ctx, &run.frames[2]) // must not crash mid-animation
+			for {
+				elapsed, duration := bot_animation_clock(screen)
+				if duration <= 0 || elapsed >= duration * fraction { break }
+				bot_tick(screen, BOT_FRAME)
+			}
+			bot_draw(screen, run.ctx, &run.frames[2]) // must not crash mid-animation
 		}
-		for a.duration > 0 && a.elapsed + BOT_FRAME < a.duration { bot_tick(s, BOT_FRAME) }
-		last := &run.frames[2]
-		if a.duration > 0 { bot_draw(s, run.ctx, last) }
+		for {
+			elapsed, duration := bot_animation_clock(screen)
+			if duration <= 0 || elapsed + BOT_FRAME >= duration { break }
+			bot_tick(screen, BOT_FRAME)
+		}
+		if bot_animating(screen) { bot_draw(screen, run.ctx, &run.frames[2]) }
 	}
-	if !bot_settle(s) {
-		bot_fail(run, path, .Settles, "the %v animation never ends", move.kind)
+	if !bot_settle(screen) {
+		bot_fail(run, path, .Settles, "the %s animation never ends", label)
 		return false
 	}
 	still_after := &run.frames[3]
-	bot_draw(s, run.ctx, still_after)
+	bot_draw(screen, run.ctx, still_after)
 	if animated {
 		// frames[2] still holds the last animated frame drawn above.
 		bot_expect_continuous(
@@ -597,32 +471,32 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 			path,
 			.End_Continuity,
 			"last frame vs after",
-			s.origin_x,
+			origin_x,
 			&run.frames[2],
 			still_after,
 		)
 	}
 
-	// Undo restores the formula and rewinds this move's own animation.
-	undo := new_clone(s^, context.temp_allocator)
+	// Undo restores the formula and rewinds this move under its name. A rewind
+	// replays the move's frames backwards, so its edges are the forward edges
+	// checked above; that it plays, names the move and ends is checked here.
+	undo := bot_clone(screen)
+	defer bot_release(undo)
 	bot_key(undo, .Undo)
-	if bot_current_text(undo) != before_text {
+	rewinding, caption := bot_animation_view(undo)
+	switch {
+	case bot_current_text(undo) != before_text:
 		bot_fail(
-			run,
-			path,
-			.Undo,
-			"undo gives %q, expected %q",
-			bot_current_text(undo),
-			before_text,
-		)
-	} else if undo.formula_animation.duration <= 0 || undo.formula_animation.playback != .Rewind {
-		bot_fail(run, path, .Undo, "undo of %v plays no rewind", move.kind)
-	} else {
-		// A rewind replays this move's frames backwards, so its edges are the
-		// forward edges checked above; only that it plays and ends is checked here.
-		if !bot_settle(undo) {
-			bot_fail(run, path, .Undo, "the rewind of %v never ends", move.kind)
-		}
+				run,
+				path,
+				.Undo,
+				"undo gives %q, expected %q",
+				bot_current_text(undo),
+				before_text,
+			)
+	case !rewinding: bot_fail(run, path, .Undo, "undo of %s plays no rewind", label)
+	case caption != name: bot_fail(run, path, .Undo, "the rewind banner reads %q", caption)
+	case !bot_settle(undo): bot_fail(run, path, .Undo, "the rewind of %s never ends", label)
 	}
 	return true
 }
@@ -630,27 +504,28 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 // Every move a player can reach from any tile, applied on a copy and checked;
 // recurses `depth - 1` more moves from each result.
 @(private = "file")
-bot_explore :: proc(run: ^Run, s: ^features.Gameplay_State, path: string, depth: int) {
-	if depth <= 0 || features.workspace_solved(&s.workspace) { return }
-	source := bot_current_text(s)
-	for tile in 0 ..< s.tile_node_count {
+bot_explore :: proc(run: ^Run, screen: Bot_Screen, path: string, depth: int) {
+	if depth <= 0 || bot_solved(screen) { return }
+	for tile in 0 ..< bot_tile_count(screen) {
 		if bot_stopped() { return }
 		// Which cards this tile lists, found on a copy nobody sees.
-		scoped := new_clone(s^, context.temp_allocator)
+		scoped := bot_clone(screen)
+		defer bot_release(scoped)
 		g_quiet += 1
-		_ = bot_click(scoped, scoped.tile_nodes[tile])
+		_ = bot_click(scoped, bot_tile_node(scoped, tile))
 		g_quiet -= 1
-		if !features.workspace_has_scope(&scoped.workspace) { continue }
-		for card in 0 ..< scoped.move_node_count {
+		if !bot_has_scope(scoped) { continue }
+		for card in 0 ..< bot_frame(scoped).move_node_count {
 			if bot_stopped() { return }
-			key := fmt.tprintf("%s|%v", source, scoped.workspace.moves.items[card])
+			key := bot_move_key(scoped, card)
 			if key in run.seen { continue }
 			run.seen[key] = true
 
 			// Played from the parent state, as a player would: tile, card, Apply.
 			bot_status(path, true)
-			chosen := new_clone(s^, context.temp_allocator)
-			_ = bot_click(chosen, chosen.tile_nodes[tile])
+			chosen := bot_clone(screen)
+			defer bot_release(chosen)
+			_ = bot_click(chosen, bot_tile_node(chosen, tile))
 			if !bot_reveal_card(chosen, card) {
 				bot_fail(
 					run,
@@ -662,260 +537,268 @@ bot_explore :: proc(run: ^Run, s: ^features.Gameplay_State, path: string, depth:
 				)
 				continue
 			}
-			_ = bot_click(chosen, chosen.move_nodes[card])
-			w := &chosen.workspace
-			if w.selected_move != card {
-				bot_fail(
-					run,
-					path,
-					.Apply,
-					"clicking move card %d selected %d",
-					card,
-					w.selected_move,
-				)
+			_ = bot_click(chosen, bot_frame(chosen).move_nodes[card])
+			if _, selected := bot_moves(chosen); selected != card {
+				bot_fail(run, path, .Apply, "clicking move card %d selected %d", card, selected)
 				continue
 			}
-			action :=
-				algebra.describe_move(features.workspace_current(w), w.moves.items[card]).action
+			name := bot_move_name(chosen, card)
 			if bot_check_move(run, chosen, path) {
-				bot_check_state(run, chosen, bot_join(path, algebra.label_str(&action)))
-				bot_explore(run, chosen, bot_join(path, algebra.label_str(&action)), depth - 1)
+				bot_check_state(run, chosen, bot_join(path, name))
+				bot_explore(run, chosen, bot_join(path, name), depth - 1)
 			}
 		}
 	}
 }
 
-// Applies the recommended move the way a player would: select a tile whose
-// cards list it, pick that card, Apply. Returns the move's action.
-@(private = "file")
-bot_play_recommended :: proc(
-	run: ^Run,
-	s: ^features.Gameplay_State,
-	path: string,
-) -> (
-	action: string,
-	ok: bool,
-) {
-	current := features.workspace_current(&s.workspace)
-	all := algebra.valid_moves(current)
-	if all.count == 0 { return }
-	recommended := all.items[0]
-	label := algebra.describe_move(current, recommended).action
-	action = strings.clone(algebra.label_str(&label), context.temp_allocator)
+// ---- Playing a line ------------------------------------------------------------
 
-	// Find a tile whose cards list it, on copies nobody sees.
-	found_tile, found_card := -1, -1
+// Whether clicking tile `tile` lists the move keyed `key`; with tile < 0,
+// whether some tile does. Probed on copies nobody sees.
+@(private)
+bot_tile_lists :: proc(screen: Bot_Screen, tile: int, key: string) -> (found_tile, card: int) {
 	g_quiet += 1
-	scan: for tile in 0 ..< s.tile_node_count {
-		scoped := new_clone(s^, context.temp_allocator)
-		_ = bot_click(scoped, scoped.tile_nodes[tile])
-		// Apply needs a selected term or operator.
-		if !features.workspace_has_scope(&scoped.workspace) { continue }
-		for card in 0 ..< scoped.move_node_count {
-			if scoped.workspace.moves.items[card] == recommended {
-				found_tile, found_card = tile, card
-				break scan
-			}
+	defer g_quiet -= 1
+	first, last := tile, tile
+	if tile < 0 { first, last = 0, bot_tile_count(screen) - 1 }
+	for t in first ..= last {
+		scoped := bot_clone(screen)
+		defer bot_release(scoped)
+		_ = bot_click(scoped, bot_tile_node(scoped, t))
+		if !bot_has_scope(scoped) { continue }
+		count, _ := bot_moves(scoped)
+		for c in 0 ..< count {
+			if bot_move_key(scoped, c) == key { return t, c }
 		}
 	}
-	g_quiet -= 1
-	if found_tile < 0 {
+	return -1, -1
+}
+
+// The selected move, already on `played`: checked like any other move unless
+// exploring already did, else just applied and settled.
+@(private)
+bot_commit :: proc(run: ^Run, played: Bot_Screen, path, key, what: string) -> bool {
+	if key not_in run.seen {
+		run.seen[key] = true
+		return bot_check_move(run, played, path)
+	}
+	step := bot_step(played)
+	_ = bot_click(played, bot_frame(played).apply_node)
+	if bot_step(played) != step + 1 {
+		bot_fail(run, path, .Apply, "Apply did not commit %s", what)
+		return false
+	}
+	return bot_settle(played)
+}
+
+// Plays the hinted move the way a player would: HINT, then Apply. Checks that
+// a player can reach it by hand (on the tile the hint names, or on some tile),
+// that HINT puts the cursor on it without applying anything, and that its
+// card is in view. Returns the move's name.
+@(private = "file")
+bot_play_hint :: proc(run: ^Run, screen: Bot_Screen, path: string) -> (name: string, ok: bool) {
+	text := bot_current_text(screen)
+	key, hinted, tile, has := bot_hint(screen)
+	name = hinted
+	if !has {
+		bot_fail(run, path, .Solvable, "no hint from %q", text)
+		return
+	}
+	if tile >= bot_tile_count(screen) {
+		bot_fail(run, path, .Hint, "the hinted %q names tile %d, not on screen", name, tile)
+		return
+	}
+	if found, _ := bot_tile_lists(screen, tile, key); found < 0 {
+		if tile >= 0 {
+			bot_fail(
+				run,
+				path,
+				.Hint,
+				"tile %d of %q does not list the hinted %q",
+				tile,
+				text,
+				name,
+			)
+			return
+		}
 		bot_fail(
 			run,
 			path,
 			.Recommended_Reachable,
-			"no tile of %q lists the recommended %q",
-			bot_text(current),
-			action,
+			"no tile of %q lists the hinted %q",
+			text,
+			name,
 		)
-		return
 	}
 
-	// Then play it: tile, card, Apply.
-	bot_status(bot_join(path, action), false)
-	played := new_clone(s^, context.temp_allocator)
-	_ = bot_click(played, played.tile_nodes[found_tile])
-	if !bot_reveal_card(played, found_card) {
-		bot_fail(run, path, .Apply, "the recommended %q card cannot be scrolled into view", action)
+	// HINT selects that move, applying nothing, and shows its card.
+	bot_status(bot_join(path, name), false)
+	played := bot_clone(screen)
+	defer bot_release(played)
+	step := bot_step(played)
+	_ = bot_click(played, bot_frame(played).hint_node)
+	count, selected := bot_moves(played)
+	if selected < 0 || selected >= count || bot_move_key(played, selected) != key {
+		bot_fail(run, path, .Hint, "HINT did not select the hinted %q", name)
 		return
 	}
-	_ = bot_click(played, played.move_nodes[found_card])
-	// Checked like any other move, unless exploring already did (headed mode
-	// with --depth 0 explores nothing, so the solving line is all it checks).
-	key := fmt.tprintf("%s|%v", bot_text(current), recommended)
-	if key not_in run.seen {
-		run.seen[key] = true
-		if !bot_check_move(run, played, path) { return }
-	} else {
-		step := features.workspace_step(&played.workspace)
-		_ = bot_click(played, played.apply_node)
-		if features.workspace_step(&played.workspace) != step + 1 {
-			bot_fail(run, path, .Apply, "Apply did not commit the recommended %q", action)
-			return
-		}
-		if !bot_settle(played) { return }
-	}
-	s^ = played^
-	return action, true
-}
-
-// Plays the hinted move the way a player would: HINT, then Apply. Checks that
-// HINT picks the solver's move and the tile workspace_hint names, that the
-// tile lists the move when clicked by hand, that nothing is applied, and that
-// the card is in view. Returns the move's action.
-@(private = "file")
-bot_play_hint :: proc(
-	run: ^Run,
-	s: ^features.Gameplay_State,
-	path: string,
-) -> (
-	action: string,
-	ok: bool,
-) {
-	current := features.workspace_current(&s.workspace)
-	hint, tile, has_hint := features.workspace_hint(&s.workspace)
-	if !has_hint {
-		bot_fail(run, path, .Solvable, "no hint from %q", bot_text(current))
-		return
-	}
-	label := algebra.describe_move(current, hint).action
-	action = strings.clone(algebra.label_str(&label), context.temp_allocator)
-	if tile < 0 || tile >= s.tile_node_count {
-		bot_fail(run, path, .Hint, "the hinted %q names tile %d, not on screen", action, tile)
-		return
-	}
-
-	// A player can pick it by hand too: clicking that tile lists it.
-	g_quiet += 1
-	scoped := new_clone(s^, context.temp_allocator)
-	_ = bot_click(scoped, scoped.tile_nodes[tile])
-	listed := false
-	for m in scoped.workspace.moves.items[:scoped.workspace.moves.count] {
-		if m == hint { listed = true }
-	}
-	g_quiet -= 1
-	if !listed {
-		bot_fail(
-			run,
-			path,
-			.Hint,
-			"tile %d of %q does not list the hinted %q",
-			tile,
-			bot_text(current),
-			action,
-		)
-		return
-	}
-
-	// HINT selects that tile and move, applying nothing.
-	bot_status(bot_join(path, action), false)
-	played := new_clone(s^, context.temp_allocator)
-	step := features.workspace_step(&played.workspace)
-	_ = bot_click(played, played.hint_node)
-	w := &played.workspace
-	if w.selected_move < 0 ||
-	   w.selected_move >= w.moves.count ||
-	   w.moves.items[w.selected_move] != hint {
-		bot_fail(run, path, .Hint, "HINT did not select the hinted %q", action)
-		return
-	}
-	if features.workspace_step(w) != step {
+	if bot_step(played) != step {
 		bot_fail(run, path, .Hint, "HINT applied a move")
 		return
 	}
-	token := played.tokens.items[tile]
-	on_tile := false
-	if token.term != algebra.NO_EXPR {
-		term, has_term := w.selection.?
-		on_tile = has_term && term == token.term
-	} else {
-		on_tile = w.selected_op == tile
-	}
-	if !on_tile {
-		bot_fail(run, path, .Hint, "HINT did not select tile %d for %q", tile, action)
+	if !bot_hint_on_tile(played, tile) {
+		bot_fail(run, path, .Hint, "HINT did not select tile %d for %q", tile, name)
 		return
 	}
-	card := played.tree.nodes[played.move_nodes[w.selected_move]].rect
+	f := bot_frame(played)
+	card := f.tree.nodes[f.move_nodes[selected]].rect
 	if !shared.contains_point(
-		features.gp_moves_view_rect(played.origin_x),
+		features.gp_moves_view_rect(f.origin_x),
 		{card.x + card.w / 2, card.y + card.h / 2},
 	) {
-		bot_fail(run, path, .Hint, "HINT picked the %q card but left it out of view", action)
+		bot_fail(run, path, .Hint, "HINT picked the %q card but left it out of view", name)
 		return
 	}
 
-	// Checked like any other move, unless exploring already did.
-	key := fmt.tprintf("%s|%v", bot_text(current), hint)
-	if key not_in run.seen {
-		run.seen[key] = true
-		if !bot_check_move(run, played, path) { return }
-	} else {
-		_ = bot_click(played, played.apply_node)
-		if features.workspace_step(w) != step + 1 {
-			bot_fail(run, path, .Apply, "Apply did not commit the hinted %q", action)
-			return
-		}
-		if !bot_settle(played) { return }
-	}
+	if !bot_commit(run, played, path, key, fmt.tprintf("the hinted %q", name)) { return }
 	run.report.hints += 1
-	s^ = played^
-	return action, true
+	bot_adopt(screen, played)
+	return name, true
 }
 
-// Plays the puzzle again from the start, by HINT and Apply only: the hints
-// must solve it in exactly its par, and the recommended line (which took
-// `recommended_steps`) may not beat par. Once solved, HINT changes nothing.
+// Whether HINT also selected the tile its hint names (the Transformation
+// screen's hints name one); true when it names none.
 @(private = "file")
-bot_play_hints :: proc(run: ^Run, recommended_steps: int) {
-	puzzle := run.puzzle
-	s := new(features.Gameplay_State)
-	defer free(s)
-	defer g_last_shown = nil // runs first: the watcher never sees `s` freed
-	s^ = features.init_gameplay(&run.ctx, puzzle, features.run_info_for({}))
-	if s.workspace.entry_count == 0 { return } 	// play_algebra already said so
-
-	path := "HINT"
-	bot_status(path, false)
-	bot_show(s)
-	for _ in 0 ..< features.MAX_HISTORY - 1 {
-		if features.workspace_solved(&s.workspace) || bot_stopped() { break }
-		action, ok := bot_play_hint(run, s, path)
-		if !ok { break }
-		path = bot_join(path, action)
+bot_hint_on_tile :: proc(screen: Bot_Screen, tile: int) -> bool {
+	if s, is_algebra := screen.(^features.Gameplay_State); is_algebra {
+		return tile >= 0 && algebra_selects_tile(s, tile)
 	}
-	if bot_stopped() { return }
+	return true
+}
 
-	if !features.workspace_solved(&s.workspace) {
+Bot_Line :: enum {
+	Recommended, // the Transformation screen's recommended moves, picked by hand
+	Hints, // HINT then Apply
+}
+
+// Plays `screen` along `line` from `path` until solved, stopped or stuck.
+// With `explore`, checks every state on the way and explores `depth` moves
+// off the line. Returns the path played.
+@(private = "file")
+bot_play_line :: proc(
+	run: ^Run,
+	screen: Bot_Screen,
+	path: string,
+	line: Bot_Line,
+	explore: bool,
+	depth: int,
+) -> string {
+	path := path
+	bot_status(path, false)
+	bot_show_screen(screen)
+	for _ in 0 ..< features.MAX_HISTORY - 1 {
+		if bot_solved(screen) || bot_stopped() { break }
+		if explore {
+			bot_check_state(run, screen, path)
+			bot_explore(run, screen, path, depth)
+			if bot_stopped() { break }
+		}
+		name: string
+		ok: bool
+		switch line {
+		case .Hints: name, ok = bot_play_hint(run, screen, path)
+		case .Recommended:
+			name, ok = algebra_play_recommended(run, screen.(^features.Gameplay_State), path)
+		}
+		if !ok { break }
+		path = bot_join(path, name)
+	}
+	return path
+}
+
+// After a line: the puzzle is solved, lists no move, and Apply and HINT
+// change nothing. False when it is not solved or the watcher stopped (then
+// there is no verdict).
+@(private = "file")
+bot_check_finish :: proc(run: ^Run, screen: Bot_Screen, path: string) -> bool {
+	if bot_stopped() { return false }
+	if !bot_solved(screen) {
 		bot_fail(
 			run,
 			path,
 			.Solvable,
-			"the hints are stuck at %q, goal %q",
-			bot_current_text(s),
+			"stuck at %q, goal %q",
+			bot_current_text(screen),
 			run.target,
 		)
-		return
+		return false
 	}
-	step := features.workspace_step(&s.workspace)
-	if step != puzzle.par {
-		bot_fail(run, path, .Par, "the hints took %d moves, par is %d", step, puzzle.par)
+	step := bot_step(screen)
+	count, _ := bot_moves(screen)
+	if count != 0 || bot_frame(screen).move_node_count != 0 {
+		bot_fail(run, path, .Solved_State, "a solved puzzle lists %d moves", count)
 	}
-	if recommended_steps < puzzle.par {
-		bot_fail(
-			run,
-			path,
-			.Par,
-			"the recommended line took %d moves, fewer than par %d",
-			recommended_steps,
-			puzzle.par,
-		)
+	_ = bot_click(screen, bot_frame(screen).apply_node)
+	_ = bot_click(screen, bot_frame(screen).hint_node)
+	if bot_step(screen) != step {
+		bot_fail(run, path, .Solved_State, "Apply or HINT changed a solved puzzle")
 	}
-	_ = bot_click(s, s.hint_node)
-	w := &s.workspace
-	if features.workspace_step(w) != step || w.selection != nil || w.selected_op != -1 {
-		bot_fail(run, path, .Solved_State, "HINT changed a solved puzzle")
+	if s, is_algebra := screen.(^features.Gameplay_State); is_algebra {
+		w := &s.workspace
+		if w.selection != nil || w.selected_op != -1 {
+			bot_fail(run, path, .Solved_State, "HINT selected something on a solved puzzle")
+		}
 	}
+	return true
 }
+
+// Headed: linger on the solved puzzle for a second.
+@(private = "file")
+bot_linger :: proc(screen: Bot_Screen) {
+	if g_watcher == nil { return }
+	for _ in 0 ..< BOT_LINGER_FRAMES { bot_tick(screen, BOT_FRAME) }
+}
+
+// Opens `puzzle` on its screen for `run`, on the heap (bot_release it). Nil,
+// reported, when it doesn't open.
+@(private = "file")
+bot_open :: proc(run: ^Run, puzzle: features.Puzzle) -> Bot_Screen {
+	screen: Bot_Screen
+	if features.goal_is_authored(puzzle.category) {
+		s := new(features.Logic_Gameplay_State)
+		s^ = features.init_logic_gameplay(&run.ctx, puzzle, features.run_info_for({}))
+		screen = s
+		if s.workspace.entry_count > 0 { return screen }
+	} else {
+		s := new(features.Gameplay_State)
+		s^ = features.init_gameplay(&run.ctx, puzzle, features.run_info_for({}))
+		screen = s
+		if s.workspace.entry_count > 0 { return screen }
+	}
+	bot_fail(run, "", .Start, "%q does not open", puzzle.start)
+	bot_release(screen)
+	return nil
+}
+
+@(private = "file")
+bot_new_run :: proc(
+	report: ^Report,
+	puzzle: features.Puzzle,
+	ctx: Maybe(features.Context),
+) -> Run {
+	run := Run {
+		report = report,
+		ctx    = ctx.? or_else bot_context(),
+		puzzle = puzzle,
+		form   = features.CATEGORIES[puzzle.category].goal_form,
+		target = puzzle.goal,
+		frames = new([4]Frame),
+	}
+	run.seen.allocator = context.temp_allocator
+	return run
+}
+
+// ---- Entry points -----------------------------------------------------------------
 
 // Plays puzzle `index` to the end, checking every oracle along the way. Headed
 // mode passes its own `ctx` (real fonts and text measuring) and its own depth.
@@ -930,70 +813,83 @@ play_puzzle :: proc(
 
 // Plays `puzzle`, which need not be in the catalog (tests pass edited copies):
 // along the recommended moves, exploring `depth` moves off the line at every
-// state, then again along the hints.
+// state, then again from the start by HINT and Apply alone, which must solve
+// it in exactly its par; the recommended line may not beat par.
 play_algebra :: proc(
 	report: ^Report,
 	puzzle: features.Puzzle,
 	depth := BOT_EXPLORE_DEPTH,
 	ctx: Maybe(features.Context) = nil,
 ) {
-	run := Run {
-		report = report,
-		ctx    = ctx.? or_else bot_context(),
-		puzzle = puzzle,
-		form   = features.CATEGORIES[puzzle.category].goal_form,
-		frames = new([4]Frame),
-	}
-	run.seen.allocator = context.temp_allocator
+	run := bot_new_run(report, puzzle, ctx)
 	defer free(run.frames)
+	screen := bot_open(&run, puzzle)
+	if screen == nil { return }
+	defer bot_release(screen)
+	run.target = bot_text(screen.(^features.Gameplay_State).workspace.target)
 
-	s := new(features.Gameplay_State)
-	defer free(s)
-	defer g_last_shown = nil
-	s^ = features.init_gameplay(&run.ctx, puzzle, features.run_info_for({}))
-	if s.workspace.entry_count == 0 {
-		bot_fail(&run, "", .Start, "%q does not open", puzzle.start)
-		return
-	}
-	run.target = bot_text(s.workspace.target)
+	path := bot_play_line(&run, screen, "", .Recommended, true, depth)
+	if !bot_check_finish(&run, screen, path) { return }
+	recommended_steps := bot_step(screen)
+	bot_linger(screen)
 
-	path := ""
-	bot_status(path, false)
-	bot_show(s)
-	for _ in 0 ..< features.MAX_HISTORY - 1 {
-		if features.workspace_solved(&s.workspace) || bot_stopped() { break }
-		bot_check_state(&run, s, path)
-		bot_explore(&run, s, path, depth)
-		if bot_stopped() { break }
-		action, ok := bot_play_recommended(&run, s, path)
-		if !ok { break }
-		path = bot_join(path, action)
+	hinted := bot_open(&run, puzzle)
+	if hinted == nil { return }
+	defer bot_release(hinted)
+	path = bot_play_line(&run, hinted, "HINT", .Hints, false, 0)
+	if !bot_check_finish(&run, hinted, path) { return }
+	if step := bot_step(hinted); step != puzzle.par {
+		bot_fail(&run, path, .Par, "the hints took %d moves, par is %d", step, puzzle.par)
 	}
-	if bot_stopped() { return } 	// the watcher skipped or quit: no verdict
-
-	if !features.workspace_solved(&s.workspace) {
-		bot_fail(&run, path, .Solvable, "stuck at %q, goal %q", bot_current_text(s), run.target)
-		return
-	}
-	step := features.workspace_step(&s.workspace)
-	if s.workspace.moves.count != 0 {
+	if recommended_steps < puzzle.par {
 		bot_fail(
 			&run,
 			path,
-			.Solved_State,
-			"a solved puzzle lists %d moves",
-			s.workspace.moves.count,
+			.Par,
+			"the recommended line took %d moves, fewer than par %d",
+			recommended_steps,
+			puzzle.par,
 		)
 	}
-	_ = bot_click(s, s.apply_node)
-	if features.workspace_step(&s.workspace) != step {
-		bot_fail(&run, path, .Solved_State, "Apply changed a solved puzzle")
+}
+
+// Plays LOGIC puzzle `index` to the end along the hints, checking every
+// oracle on the way and exploring `depth` moves off the line at each state.
+play_logic_puzzle :: proc(
+	report: ^Report,
+	index: int,
+	depth := BOT_LOGIC_EXPLORE_DEPTH,
+	ctx: Maybe(features.Context) = nil,
+) {
+	play_logic(report, features.PUZZLES[index], depth, ctx)
+}
+
+// Plays LOGIC `puzzle`, which need not be in the catalog: along the hints,
+// which must solve it in exactly its par.
+play_logic :: proc(
+	report: ^Report,
+	puzzle: features.Puzzle,
+	depth := BOT_LOGIC_EXPLORE_DEPTH,
+	ctx: Maybe(features.Context) = nil,
+) {
+	run := bot_new_run(report, puzzle, ctx)
+	defer free(run.frames)
+	goal, goal_err := logic.parse_formula(puzzle.goal)
+	if goal_err != .None {
+		bot_fail(&run, "", .Start, "goal %q does not parse: %v", puzzle.goal, goal_err)
+		return
 	}
-	// Headed: linger on the solved puzzle for a second.
-	if g_watcher != nil {
-		for _ in 0 ..< 60 { bot_tick(s, BOT_FRAME) }
+	run.goal = goal
+	screen := bot_open(&run, puzzle)
+	if screen == nil { return }
+	defer bot_release(screen)
+
+	path := bot_play_line(&run, screen, "", .Hints, true, depth)
+	if !bot_check_finish(&run, screen, path) { return }
+	if step := bot_step(screen); step != puzzle.par {
+		bot_fail(&run, path, .Par, "the hints took %d moves, par is %d", step, puzzle.par)
 	}
-	bot_play_hints(&run, step)
+	bot_linger(screen)
 }
 
 // Plays catalog puzzle `index` on the screen it opens: the Transformation

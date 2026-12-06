@@ -80,13 +80,21 @@ Host callbacks expose logging, resource loading, text measurement, and drawing. 
 
 `screens.odin` defines the active screen union and routes screen entry, update, resize, and drawing. `main_menu.odin` implements the menu; `puzzle_selection.odin` implements the puzzle-selection screen; `settings.odin` implements the settings screen (currently the cursor picker). Archives is a placeholder screen in `screens.odin`.
 
+Both puzzle screens are built on a shared frame:
+
+| File | Responsibility |
+| --- | --- |
+| `screen_frame.odin` | `Screen_Frame`, embedded by both screen states (`using frame`): puzzle and run, clock and pause, fit to the window, the UI tree with its move cards and five buttons, the moves and history scroll, fonts and background; `Screen_Action`, the node tags. Mechanics only (`begin_screen_layout`, `add_screen_buttons`, `add_screen_cards`, `scroll_screen_panels`, `track_screen_pointer`, `tick_screen_clock`); each screen decides when they apply and what an activated node does |
+| `screen_frame_view.odin` | What both screens draw around their panels, from the frame alone: background, header, stats bar (`draw_screen_chrome`) and the pause veil (`draw_screen_pause`) |
+| `painter.odin` | `Painter` (renderer and scale; drawing works in design units), the palette and the drawing primitives (`gp_text`, `gp_fit`, `gp_box`, clips, scrollbars) |
+
 The Transformation screen (ALGEBRA and ARITHMETIC) is split by concern:
 
 | File | Responsibility |
 | --- | --- |
 | `workspace.odin` | Puzzle session: start formula (equation or expression) and its engine-inferred target, par, move history, term/operator selection, valid moves for the current scope, hints (`workspace_hint`, `workspace_take_hint`), undo/restart |
 | `gameplay_state.odin` | Screen state, input handling, apply/undo/restart/hint, the SCOPE text (`gp_scope_text`) |
-| `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, STEP and PAR; the frame (header, stats, pause veil) both screens share |
+| `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, STEP and PAR (`Gp_View`: the painter plus this screen's state) |
 | `gameplay_animation.odin` | Animation payload types, playback (forward/rewind) timing, and the per-move preparers |
 | `gameplay_animation_view.odin` | Drawing each animation payload and the rewind overlay |
 | `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category, each with its par), `ALGEBRA_MAX_MOVES`, and the HUD run info derived from progress |
@@ -94,7 +102,7 @@ The Transformation screen (ALGEBRA and ARITHMETIC) is split by concern:
 | `hud.odin` | Round, score, streak, and clock formatting |
 | `math_text.odin` | Stacked fractions in formula text |
 
-The LOGIC screen reuses the same frame and panel geometry:
+The LOGIC screen uses the same frame, painter and panel geometry:
 
 | File | Responsibility |
 | --- | --- |
@@ -130,11 +138,20 @@ Balance moves return a simplified result but deliberately keep the operation exp
 
 ### Logic: `src/logic/`
 
-The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), prints what a tile selects for the SCOPE line (`scope.odin`: `part_span`, `format_tiles`, as in algebra), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
+The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), prints what a tile selects for the SCOPE line (`scope.odin`: `part_span`, `format_tiles`, as in algebra, on top of the subtree helpers `subtree_has` and `subtree_span` the screen and animations share), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
 
 ### Testing bot: `src/bot/`
 
-The bot plays every catalog puzzle through gameplay input only (clicks, keys, frame ticks) against a capture renderer, on the screen the puzzle opens. It follows the recommended moves (LOGIC: the hints), explores every move a tile offers a few moves off that line, and on the Transformation screen replays each puzzle by HINT and Apply alone. Every move is checked against general rules (`Check` in [bot.odin](../src/bot/bot.odin)); [logic_bot.odin](../src/bot/logic_bot.odin) plays LOGIC. `headed/` runs the same bot in a window.
+The bot plays every catalog puzzle through gameplay input only (clicks, keys, frame ticks) against a capture renderer, on the screen the puzzle opens. It follows the recommended moves (LOGIC: the hints), explores every move a tile offers a few moves off that line, and on the Transformation screen replays each puzzle by HINT and Apply alone. Every move is checked against general rules (`Check` in [bot.odin](../src/bot/bot.odin)). `headed/` runs the same bot in a window.
+
+Both screens are played by the same flows; only what each engine knows is per screen:
+
+| File | Contents |
+|------|----------|
+| `screen.odin` | The screen layer: input (click, key, tick, wheel, settle) and what the bot reads (formula, step, moves, history, animation, hint), each dispatching on `Bot_Screen` and going through the shared `Screen_Frame`; copies on the heap (`bot_clone`, `bot_release`, `bot_adopt`) |
+| `bot.odin` | `Check` and `Report`, the watcher, the capture renderer, and the shared flows: checking a move (Apply, the engine's result, animation edges, undo), exploring off the line, playing by HINT, the finish and par checks, and the entry points |
+| `algebra_bot.odin` | The Transformation screen's own oracles: the category tabs, the inferred answer kept, the balance chip's merge target, the tile HINT selects, and the recommended line |
+| `logic_bot.odin` | The LOGIC screen's own oracles: tile selection, meaning kept against the goal, the law in history and the banner |
 
 ### Core: `src/core/`
 
