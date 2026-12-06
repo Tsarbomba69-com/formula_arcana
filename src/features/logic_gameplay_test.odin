@@ -30,7 +30,13 @@ ECHO :: Puzzle {
 }
 
 @(private = "file")
-lg_capture_text :: proc(text: string, _: shared.Vec2, _: i32, _: shared.Color, _: shared.Font_Id) {
+lg_capture_text :: proc(
+	text: string,
+	_: shared.Vec2,
+	size: i32,
+	_: shared.Color,
+	_: shared.Font_Id,
+) {
 	capture := (^Gameplay_Test_Capture)(context.user_ptr)
 	if capture == nil || capture.count >= len(capture.text) { return }
 	if capture.used + len(text) > len(capture.bytes) { return }
@@ -38,6 +44,7 @@ lg_capture_text :: proc(text: string, _: shared.Vec2, _: i32, _: shared.Color, _
 	copy(capture.bytes[start:], text)
 	capture.used += len(text)
 	capture.text[capture.count] = string(capture.bytes[start:capture.used])
+	capture.sizes[capture.count] = size
 	capture.count += 1
 }
 
@@ -1032,4 +1039,34 @@ given_a_factoring_when_applied_on_screen_then_the_copies_are_gathered_back :: pr
 	testing.expect(t, lg_has(&capture, "GATHERING FACTOR · 02 / 02"), "the second gathering")
 	lg_tick(&s, LOGIC_DISTRIBUTION_DURATION)
 	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(private = "file")
+lg_size_of :: proc(capture: ^Gameplay_Test_Capture, want: string) -> i32 {
+	for i in 0 ..< capture.count {
+		if capture.text[i] == want { return capture.sizes[i] }
+	}
+	return 0
+}
+
+@(test)
+given_a_long_part_when_selected_then_its_scope_shrinks_to_fit_beside_the_legend :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	puzzle := ECHO
+	puzzle.start = "(p ∧ q ∨ q ∧ r ∨ r ∧ p → p ∨ q ∨ r) ∧ q"
+	puzzle.goal = "q ∧ (p ∧ q ∨ q ∧ r ∨ r ∧ p → p ∨ q ∨ r)"
+	s := lg_open_puzzle(t, &ctx, puzzle)
+	capture: Gameplay_Test_Capture
+	lg_draw(&s, ctx, &capture)
+	full := lg_size_of(&capture, LOGIC_SCOPE_WHOLE)
+	if !testing.expect(t, full > 0, "the whole-formula scope is drawn first") { return }
+
+	if !lg_click_tile(t, &s, "→") { return }
+	lg_draw(&s, ctx, &capture)
+
+	size := lg_size_of(&capture, "SCOPE: p ∧ q ∨ q ∧ r ∨ r ∧ p → p ∨ q ∨ r")
+	if !testing.expect(t, size > 0, "the scope names the part, without its brackets") { return }
+	testing.expectf(t, size < full, "the long scope shrinks below %v, got %v", full, size)
 }

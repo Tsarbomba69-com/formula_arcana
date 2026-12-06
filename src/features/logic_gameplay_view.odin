@@ -16,8 +16,8 @@ import "core:fmt"
 //   the run (as the Transformation screen's stats bar), title, brief, "LOGIC"
 //     and the category's objective
 //   "CURRENT FORMULA", "STEP 01" (two digits), "PAR 3", each tile's text in
-//     order, and the scope: LOGIC_SCOPE_WHOLE, or "SCOPE: " + the selected
-//     part as format_formula prints it ("SCOPE: p ∧ q")
+//     order, and the scope: lg_scope_text (LOGIC_SCOPE_WHOLE, or "SCOPE: " +
+//     the selected part's tiles, "SCOPE: p ∧ q")
 //   the goal (puzzle.goal), and the preview of the selected move's result
 //   "VALID TRANSFORMATIONS" and, per card, the move's name and law
 //     (logic.describe_move: "De Morgan's law", "¬(a ∧ b) ≡ ¬a ∨ ¬b")
@@ -61,14 +61,6 @@ LG_HINT_SOLVED :: "The formula reads as the goal."
 @(private = "file")
 lg_solved :: proc(s: ^Logic_Gameplay_State) -> bool {
 	return s.workspace.entry_count > 0 && logic_workspace_solved(&s.workspace)
-}
-
-@(private = "file")
-lg_whole_selected :: proc(s: ^Logic_Gameplay_State) -> bool {
-	return(
-		s.workspace.entry_count == 0 ||
-		s.workspace.selection == logic_workspace_current(&s.workspace).root \
-	)
 }
 
 @(private = "file")
@@ -239,15 +231,9 @@ lg_draw_formula_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 	gp_box(v, {p.x + 270, ly - 12, 24, 24}, GP_TILE_CONST, GP_TILE_CONST)
 	gp_text(v, "⊤", p.x + 282, ly, 15, GP_AMBER, s.fonts.ui, .Center)
 	gp_text(v, "Constant", p.x + 302, ly, 14, GP_MUTED, s.fonts.ui)
-	scope := LOGIC_SCOPE_WHOLE
-	scope_buf: [logic.LABEL_CAP * 2 + 16]u8
-	if !lg_whole_selected(s) {
-		part := logic_workspace_current(w)
-		part.root = w.selection
-		part_buf: [logic.LABEL_CAP * 2]u8
-		scope = fmt.bprintf(scope_buf[:], "SCOPE: %s", logic.format_formula(part, part_buf[:]))
-	}
-	scope_size := gp_fit(v, scope, 12, 260, 9, s.fonts.ui)
+	scope_buf: [logic.SCOPE_TEXT_CAP + 16]u8
+	scope := lg_scope_text(s, scope_buf[:])
+	scope_size := gp_fit(v, scope, 12, LOGIC_SCOPE_MAX_W, 9, s.fonts.ui)
 	gp_text(v, scope, p.x + p.w - 24, ly, scope_size, GP_TEAL, s.fonts.ui, .End)
 	gp_hline(v, x, p.y + 261, p.w - 48, GP_DIVIDER)
 

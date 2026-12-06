@@ -3,6 +3,7 @@ package features
 import "../algebra"
 import "../core"
 import "../shared"
+import "core:fmt"
 import "core:log"
 
 // ============================================================================
@@ -30,6 +31,13 @@ Gameplay_Action :: enum int {
 }
 
 GP_HINT_LABEL :: "HINT"
+// The scope line with nothing selected, or with "=" selected (it anchors Swap
+// sides, a move on the whole equation). A selected term or operator shows
+// "SCOPE: " + its tiles' text instead ("SCOPE: −4", "SCOPE: 3(x − 4) + 8").
+GP_SCOPE_WHOLE_EQUATION :: "SCOPE: WHOLE EQUATION"
+GP_SCOPE_WHOLE_EXPRESSION :: "SCOPE: WHOLE EXPRESSION"
+// Widest the scope text may be, beside the legend, before it shrinks.
+GP_SCOPE_MAX_W :: 240
 
 Gameplay_Fonts :: struct {
 	ui, display, mono, math, math_italic: shared.Font_Id,
@@ -379,4 +387,27 @@ gp_load_font :: proc(ctx: ^Context, path: cstring, fallback: shared.Font_Id) -> 
 	if ok && id != shared.INVALID_FONT_ID { return id }
 	log.infof("Font %s unavailable, using fallback", path)
 	return fallback
+}
+
+// The scope line: the selected term with its sign (algebra.term_span), the
+// operation a selected operator joins (algebra.operation_span), or the whole
+// equation or expression. The result aliases `buf`.
+gp_scope_text :: proc(s: ^Gameplay_State, buf: []u8) -> string {
+	span: [2]int
+	ok: bool
+	switch s.selection.kind {
+	case .Term: span, ok = algebra.term_span(s.tokens, s.selection.term)
+	case .Operator: span, ok = algebra.operation_span(s.tokens, s.selection.token_index)
+	case .None:
+	}
+	if !ok {
+		is_expr := algebra.is_expression(workspace_current(&s.workspace))
+		return is_expr ? GP_SCOPE_WHOLE_EXPRESSION : GP_SCOPE_WHOLE_EQUATION
+	}
+	part: [algebra.SCOPE_TEXT_CAP]u8
+	return fmt.bprintf(
+		buf,
+		"SCOPE: %s",
+		algebra.format_tokens(s.tokens, span[0], span[1], part[:]),
+	)
 }

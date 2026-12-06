@@ -20,7 +20,7 @@ format_formula :: proc(f: Formula, buf: []u8) -> string {
 	return string(buf[:w.len])
 }
 
-@(private = "file")
+@(private = "package")
 Writer :: struct {
 	buf:      []u8,
 	len:      int,
@@ -28,7 +28,7 @@ Writer :: struct {
 	broken:   bool, // a node id points outside the arena
 }
 
-@(private = "file")
+@(private = "package")
 write :: proc(w: ^Writer, s: string) {
 	if w.overflow { return }
 	if w.len + len(s) > len(w.buf) {

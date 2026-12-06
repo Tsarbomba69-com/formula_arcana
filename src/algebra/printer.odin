@@ -106,31 +106,31 @@ alg_print_mag :: proc(eq: ^Equation, id: Expr_Id, w: ^Writer) {
 			w_str(w, ")")
 			return
 		}
-		l, r := alg_node(eq, n.left), alg_node(eq, n.right)
-		if a, ok := l.(Num); ok {
-			mag := abs_rational(a.value)
-			_, r_var := r.(Var)
-			r_sum := alg_is_sum(r)
-			if mag == whole_rational(1) && (r_var || r_sum) {
-				alg_print_factor(eq, n.right, w) // 1x → x, 1(x + 2) → (x + 2)
-			} else if rn, ok2 := r.(Num); ok2 {
-				w_rational_mag(w, mag)
-				w_str(w, " × ")
-				w_rational_mag(w, rn.value)
-			} else {
-				w_rational_mag(w, mag)
-				alg_print_factor(eq, n.right, w)
+		if a, ok := alg_node(eq, n.left).(Num); ok {
+			if alg_unit_coefficient(eq, a, n.right) {
+				alg_print_mag(eq, n.right, w) // 1x → x, 1(x + 2) → (x + 2)
+				return
 			}
+			w_rational_mag(w, a.value)
 		} else {
 			alg_print_factor(eq, n.left, w)
-			alg_print_factor(eq, n.right, w)
 		}
+		if alg_factor_needs_times(eq, n.right) { w_str(w, " × ") }
+		alg_print_factor(eq, n.right, w)
 	}
 }
 
+// A factor of a product, with its own sign: "x", "(x + 2)", "(−3)".
 @(private = "package")
 alg_print_factor :: proc(eq: ^Equation, id: Expr_Id, w: ^Writer) {
-	alg_print_mag(eq, id, w) // sums get their parentheses inside alg_print_mag
+	if !alg_intrinsic_neg(eq, id) {
+		alg_print_mag(eq, id, w) // sums get their parentheses inside alg_print_mag
+		return
+	}
+	w_str(w, "(")
+	w_str(w, MINUS)
+	alg_print_mag(eq, id, w)
+	w_str(w, ")")
 }
 
 // Canonical text: spaces around + − =, tight parentheses, coefficient 1 omitted, U+2212 minus.

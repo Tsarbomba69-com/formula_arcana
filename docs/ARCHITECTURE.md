@@ -85,7 +85,7 @@ The Transformation screen (ALGEBRA and ARITHMETIC) is split by concern:
 | File | Responsibility |
 | --- | --- |
 | `workspace.odin` | Puzzle session: start formula (equation or expression) and its engine-inferred target, par, move history, term/operator selection, valid moves for the current scope, hints (`workspace_hint`, `workspace_take_hint`), undo/restart |
-| `gameplay_state.odin` | Screen state, input handling, apply/undo/restart/hint |
+| `gameplay_state.odin` | Screen state, input handling, apply/undo/restart/hint, the SCOPE text (`gp_scope_text`) |
 | `gameplay_view.odin` | Drawing panels, formula tiles, preview, history, STEP and PAR; the frame (header, stats, pause veil) both screens share |
 | `gameplay_animation.odin` | Animation payload types, playback (forward/rewind) timing, and the per-move preparers |
 | `gameplay_animation_view.odin` | Drawing each animation payload and the rewind overlay |
@@ -99,7 +99,7 @@ The LOGIC screen reuses the same frame and panel geometry:
 | File | Responsibility |
 | --- | --- |
 | `logic_workspace.odin` | LOGIC puzzle session: authored start and goal, par, selection (always the whole formula or a part), moves for the selection, hints, undo/restart, a tile cap |
-| `logic_gameplay.odin` | Screen state, input, apply/undo/restart/hint, layout |
+| `logic_gameplay.odin` | Screen state, input, apply/undo/restart/hint, layout, the SCOPE text (`lg_scope_text`) |
 | `logic_gameplay_view.odin` | Drawing the LOGIC panels, tiles and move animations |
 | `logic_animation.odin` | Move, undo and restart animations as pure data (`logic_animation_frame`): tiles glide to their new places, except Distribution: forward passes its factor to each term like the Transformation screen's Distribute, and backward (factoring) plays that choreography mirrored |
 | `logic_puzzles.odin` | Parsing a LOGIC puzzle and its move cap (`LOGIC_MAX_MOVES`) |
@@ -122,7 +122,7 @@ Keep screen-specific state and behavior together in this package. A domain conce
 
 ### Algebra: `src/algebra/`
 
-The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`), says what the screen lists for each tile (`tile_moves`), and lists every move a player can make (`player_moves`, the union over tiles); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
+The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`), says what the screen lists for each tile (`tile_moves`), and lists every move a player can make (`player_moves`, the union over tiles); `rewrite.odin` applies them (`apply_move`); `scope.odin` prints what a tile selects (`term_span`, `operation_span`, `format_tokens`) for the screen's SCOPE line; `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
 
 `solve` searches exactly `player_moves`, so par and hints never rely on a move the screen doesn't offer; a features test checks that selecting each tile lists exactly `tile_moves`.
 
@@ -130,7 +130,7 @@ Balance moves return a simplified result but deliberately keep the operation exp
 
 ### Logic: `src/logic/`
 
-The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
+The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), prints what a tile selects for the SCOPE line (`scope.odin`: `part_span`, `format_tiles`, as in algebra), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
 
 ### Testing bot: `src/bot/`
 

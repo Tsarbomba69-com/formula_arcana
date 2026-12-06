@@ -14,6 +14,7 @@ import "core:testing"
 
 Gameplay_Test_Capture :: struct {
 	text:          [512]string,
+	sizes:         [512]i32, // the pixel size each text was drawn at
 	count:         int,
 	// Owned copies of every captured string. The screen formats many labels
 	// ("ROUND 07 / 10", "STEP 00", ...) into short-lived stack buffers and hands
@@ -36,7 +37,13 @@ Gameplay_Test_Melt :: struct {
 }
 
 @(private = "file")
-gp_capture_text :: proc(text: string, _: shared.Vec2, _: i32, _: shared.Color, _: shared.Font_Id) {
+gp_capture_text :: proc(
+	text: string,
+	_: shared.Vec2,
+	size: i32,
+	_: shared.Color,
+	_: shared.Font_Id,
+) {
 	capture := (^Gameplay_Test_Capture)(context.user_ptr)
 	if capture == nil || capture.count >= len(capture.text) { return }
 	if capture.used + len(text) > len(capture.bytes) { return }
@@ -45,6 +52,7 @@ gp_capture_text :: proc(text: string, _: shared.Vec2, _: i32, _: shared.Color, _
 	copy(capture.bytes[start:], text)
 	capture.used += len(text)
 	capture.text[capture.count] = string(capture.bytes[start:capture.used])
+	capture.sizes[capture.count] = size
 	capture.count += 1
 }
 
@@ -237,7 +245,7 @@ given_the_start_formula_when_gameplay_opens_then_the_panels_show_the_initial_sta
 			"Distributive property",
 			"CURRENT FORMULA",
 			"STEP 00",
-			"SCOPE: EQUATION",
+			GP_SCOPE_WHOLE_EQUATION,
 			"Select a term or operator to inspect it.",
 			"TRANSFORMATION HISTORY",
 			"Every step, preserved.",
@@ -387,7 +395,7 @@ given_two_moves_were_applied_when_the_screen_draws_then_it_matches_the_reference
 	gp_draw(&state, ctx, &capture)
 
 	// Top of the center panel + header counters.
-	gp_expect_all(t, &capture, {"STEP 02", "2 MOVES", "SCOPE: EQUATION"})
+	gp_expect_all(t, &capture, {"STEP 02", "2 MOVES", GP_SCOPE_WHOLE_EQUATION})
 	testing.expect(
 		t,
 		gp_has_in_order(&capture, {"3", "x", "−", "4", "=", "2", "x", "+", "17"}),
@@ -676,7 +684,7 @@ given_the_reference_state_when_a_tile_is_clicked_then_scope_becomes_the_term_and
 	gp_draw(&state, ctx, &capture)
 
 	testing.expect_value(t, state.workspace.moves.count, 1)
-	gp_expect_all(t, &capture, {"SCOPE: TERM", "1 valid move · selected term", "Add 4"})
+	gp_expect_all(t, &capture, {"SCOPE: −4", "1 valid move · selected term", "Add 4"})
 	testing.expect_value(t, gp_count(&capture, "Subtract 2x"), 0)
 }
 
@@ -694,7 +702,7 @@ given_a_term_is_selected_when_the_same_tile_is_clicked_again_then_scope_returns_
 	gp_draw(&state, ctx, &capture)
 
 	testing.expect_value(t, state.workspace.moves.count, 3)
-	gp_expect_all(t, &capture, {"SCOPE: EQUATION", "3 valid moves · whole equation"})
+	gp_expect_all(t, &capture, {GP_SCOPE_WHOLE_EQUATION, "3 valid moves · whole equation"})
 }
 
 @(test)
@@ -731,7 +739,7 @@ given_an_addition_operator_when_clicked_then_it_is_selected_independently_of_its
 	gp_expect_all(
 		t,
 		&capture,
-		{"SCOPE: OPERATION", "Selected operation: + · click again to clear"},
+		{"SCOPE: 3(x − 4) + 8", "Selected operation: + · click again to clear"},
 	)
 
 	// The selected scope changes the move list and rebuilds the tree, so node
@@ -2240,4 +2248,82 @@ given_a_card_below_the_visible_ones_when_revealed_then_the_moves_panel_scrolls_t
 	scroll: f32 = 7
 	gp_reveal_card(&scroll, 0, count, count) // out of range: no change
 	testing.expect_value(t, scroll, 7)
+}
+
+@(private = "file")
+gp_tile_named :: proc(s: ^Gameplay_State, text: string) -> int {
+	for i in 0 ..< s.tile_node_count {
+		if algebra.label_str(&s.tokens.items[i].text) == text { return s.tile_nodes[i] }
+	}
+	return -1
+}
+
+@(test)
+given_the_equals_tile_when_clicked_then_the_scope_is_the_whole_equation :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	state := gp_open(t, &ctx)
+	capture: Gameplay_Test_Capture
+	equals := gp_tile_named(&state, "=")
+	if !testing.expect(t, equals >= 0, "the formula should show its = tile") { return }
+
+	_ = gp_click(&state, equals)
+	gp_draw(&state, ctx, &capture)
+
+	testing.expect(t, state.selection.kind == .Operator, "= is selected as an operator")
+	gp_expect_all(t, &capture, {GP_SCOPE_WHOLE_EQUATION})
+}
+
+@(test)
+given_an_expression_puzzle_when_drawn_then_the_scope_names_the_whole_expression_or_the_part :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	puzzle := gp_puzzle()
+	puzzle.category = .Arithmetic
+	puzzle.start = "3 × 4 − 2 × 5"
+	state := init_gameplay(&ctx, puzzle, gp_run())
+	capture: Gameplay_Test_Capture
+
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {GP_SCOPE_WHOLE_EXPRESSION})
+	testing.expect_value(t, gp_count(&capture, GP_SCOPE_WHOLE_EQUATION), 0)
+
+	times := gp_tile_named(&state, "×") // the first ×: 3 × 4
+	if !testing.expect(t, times >= 0, "the expression should show its × tile") { return }
+	_ = gp_click(&state, times)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"SCOPE: 3 × 4"})
+
+	minus := gp_tile_named(&state, "−")
+	if !testing.expect(t, minus >= 0, "the expression should show its − tile") { return }
+	_ = gp_click(&state, minus)
+	gp_draw(&state, ctx, &capture)
+	gp_expect_all(t, &capture, {"SCOPE: 3 × 4 − 2 × 5"})
+}
+
+@(test)
+given_a_long_scope_when_drawn_then_it_shrinks_to_fit_beside_the_legend :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	puzzle := gp_puzzle()
+	puzzle.start = "3(x − 4 + 2x + 5 − 4x + 1 + 7x − 9 + 6x) = 17"
+	state := init_gameplay(&ctx, puzzle, gp_run())
+	capture: Gameplay_Test_Capture
+	gp_draw(&state, ctx, &capture)
+	full := gp_size_of(&capture, GP_SCOPE_WHOLE_EQUATION)
+	if !testing.expect(t, full > 0, "the whole-equation scope is drawn first") { return }
+
+	_ = gp_click(&state, state.tile_nodes[0]) // the 3: the whole grouped term
+	gp_draw(&state, ctx, &capture)
+
+	size := gp_size_of(&capture, "SCOPE: 3(x − 4 + 2x + 5 − 4x + 1 + 7x − 9 + 6x)")
+	if !testing.expect(t, size > 0, "the scope names the grouped term") { return }
+	testing.expectf(t, size < full, "the long scope shrinks below %v, got %v", full, size)
+}
+
+@(private = "file")
+gp_size_of :: proc(capture: ^Gameplay_Test_Capture, want: string) -> i32 {
+	for i in 0 ..< capture.count {
+		if capture.text[i] == want { return capture.sizes[i] }
+	}
+	return 0
 }

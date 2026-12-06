@@ -401,9 +401,10 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	gp_box(v, {p.x + 272, ly - 12, 24, 24}, GP_TILE_OP, GP_TILE_OP)
 	gp_text(v, "+", p.x + 284, ly, 15, GP_OP_TEXT, s.fonts.math, .Center)
 	gp_text(v, "Operator", p.x + 304, ly, 14, GP_MUTED, s.fonts.ui)
-	scope :=
-		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : (algebra.is_expression(workspace_current(w)) ? "SCOPE: EXPRESSION" : "SCOPE: EQUATION"))
-	gp_text(v, scope, p.x + 634, ly, 12, GP_TEAL, s.fonts.mono, .End)
+	scope_buf: [algebra.SCOPE_TEXT_CAP + 16]u8
+	scope := gp_scope_text(s, scope_buf[:])
+	scope_size := gp_fit(v, scope, 12, GP_SCOPE_MAX_W, 9, s.fonts.mono)
+	gp_text(v, scope, p.x + 634, ly, scope_size, GP_TEAL, s.fonts.mono, .End)
 	gp_hline(v, x, p.y + 261, p.w - 48, GP_DIVIDER)
 
 	gp_draw_preview(v, p, solved)

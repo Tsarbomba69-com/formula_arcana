@@ -70,25 +70,38 @@ alg_tokens_mag :: proc(eq: ^Equation, id: Expr_Id, side: Side, term: Expr_Id, ou
 			tok_push(out, .Paren, ")", term, side)
 			return
 		}
-		l, r := alg_node(eq, n.left), alg_node(eq, n.right)
-		if a, ok := l.(Num); ok {
-			mag := abs_rational(a.value)
-			_, r_var := r.(Var)
-			if mag == whole_rational(1) && (r_var || alg_is_sum(r)) {
+		// Mirrors alg_print_mag: see alg_unit_coefficient.
+		if a, ok := alg_node(eq, n.left).(Num); ok {
+			if alg_unit_coefficient(eq, a, n.right) {
 				alg_tokens_mag(eq, n.right, side, term, out)
-			} else if rn, ok2 := r.(Num); ok2 {
-				tok_push_rational(out, mag, term, side)
-				tok_push(out, .Operator, "×", NO_EXPR, side)
-				tok_push_rational(out, rn.value, term, side)
-			} else {
-				tok_push_rational(out, mag, term, side)
-				alg_tokens_mag(eq, n.right, side, term, out)
+				return
 			}
+			tok_push_rational(out, a.value, term, side)
 		} else {
-			alg_tokens_mag(eq, n.left, side, term, out)
-			alg_tokens_mag(eq, n.right, side, term, out)
+			alg_tokens_factor(eq, n.left, side, term, out)
 		}
+		if alg_factor_needs_times(eq, n.right) { tok_push(out, .Operator, "×", NO_EXPR, side) }
+		alg_tokens_factor(eq, n.right, side, term, out)
 	}
+}
+
+// A factor of a product, with its own sign: mirrors alg_print_factor.
+@(private = "package")
+alg_tokens_factor :: proc(
+	eq: ^Equation,
+	id: Expr_Id,
+	side: Side,
+	term: Expr_Id,
+	out: ^Token_List,
+) {
+	if !alg_intrinsic_neg(eq, id) {
+		alg_tokens_mag(eq, id, side, term, out)
+		return
+	}
+	tok_push(out, .Paren, "(", term, side)
+	tok_push(out, .Operator, MINUS, NO_EXPR, side)
+	alg_tokens_mag(eq, id, side, term, out)
+	tok_push(out, .Paren, ")", term, side)
 }
 
 

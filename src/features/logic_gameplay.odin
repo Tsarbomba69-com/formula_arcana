@@ -3,6 +3,7 @@ package features
 import "../core"
 import "../logic"
 import "../shared"
+import "core:fmt"
 import "core:log"
 
 // ============================================================================
@@ -19,7 +20,11 @@ import "core:log"
 // Labels the screen draws (tests read them back from the renderer).
 LOGIC_SOLVED_TEXT :: "EQUIVALENCE PROVEN"
 LOGIC_HINT_LABEL :: GP_HINT_LABEL
+// The scope line with the whole formula selected. A part shows "SCOPE: " +
+// its tiles' text instead ("SCOPE: p ∧ q"), without its own brackets.
 LOGIC_SCOPE_WHOLE :: "SCOPE: WHOLE FORMULA"
+// Widest the scope text may be, beside the legend, before it shrinks.
+LOGIC_SCOPE_MAX_W :: 260
 
 // Button `action` ids used by the LOGIC tree.
 Logic_Gameplay_Action :: enum int {
@@ -429,4 +434,26 @@ lg_subtree_has :: proc(f: ^logic.Formula, at, node: logic.Formula_Id, depth: int
 			)
 	}
 	return false
+}
+
+// Whether the selection is the whole formula (always, before a start loads).
+lg_whole_selected :: proc(s: ^Logic_Gameplay_State) -> bool {
+	return(
+		s.workspace.entry_count == 0 ||
+		s.workspace.selection == logic_workspace_current(&s.workspace).root \
+	)
+}
+
+// The scope line: the selected part (logic.part_span), or the whole formula.
+// The result aliases `buf`.
+lg_scope_text :: proc(s: ^Logic_Gameplay_State, buf: []u8) -> string {
+	if lg_whole_selected(s) { return LOGIC_SCOPE_WHOLE }
+	span, ok := logic.part_span(
+		logic_workspace_current(&s.workspace),
+		s.tiles,
+		s.workspace.selection,
+	)
+	if !ok { return LOGIC_SCOPE_WHOLE }
+	part: [logic.SCOPE_TEXT_CAP]u8
+	return fmt.bprintf(buf, "SCOPE: %s", logic.format_tiles(s.tiles, span[0], span[1], part[:]))
 }
