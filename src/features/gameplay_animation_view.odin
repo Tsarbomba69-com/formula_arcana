@@ -252,18 +252,38 @@ GP_REWIND_TINT :: shared.Color{70, 150, 220, 34}
 
 // Envelope that is 0 at both ends of the rewind and 1 in the middle.
 gp_rewind_envelope :: proc(a: Gameplay_Animation) -> f32 {
-	if a.duration <= 0 { return 0 }
-	return math.sin(clamp(a.elapsed / a.duration, 0, 1) * math.PI)
+	return gp_rewind_envelope_at(a.elapsed, a.duration)
+}
+
+gp_rewind_envelope_at :: proc(elapsed, duration: f32) -> f32 {
+	if duration <= 0 { return 0 }
+	return math.sin(clamp(elapsed / duration, 0, 1) * math.PI)
 }
 
 // A tape-like horizontal wobble while time runs backwards.
 gp_rewind_jitter :: proc(a: Gameplay_Animation) -> f32 {
-	return 1.6 * gp_rewind_envelope(a) * math.sin(a.elapsed * 70)
+	return gp_rewind_jitter_at(a.elapsed, a.duration)
+}
+
+gp_rewind_jitter_at :: proc(elapsed, duration: f32) -> f32 {
+	return 1.6 * gp_rewind_envelope_at(elapsed, duration) * math.sin(elapsed * 70)
 }
 
 gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animation) {
-	s := v.s
-	envelope := gp_rewind_envelope(a)
+	caption := a.caption
+	gp_draw_rewind_overlay_at(v, box, a.elapsed, a.duration, label_str(&caption), v.s.fonts.mono)
+}
+
+// The rewind look over the formula box, shared by both gameplay screens: a
+// cool tint, scanlines drifting up, and « REWINDING · CAPTION.
+gp_draw_rewind_overlay_at :: proc(
+	v: ^Gp_View,
+	box: shared.Rect,
+	elapsed, duration: f32,
+	caption: string,
+	font: shared.Font_Id,
+) {
+	envelope := gp_rewind_envelope_at(elapsed, duration)
 
 	// Cool tint over the whole formula box.
 	tint := GP_REWIND_TINT
@@ -273,20 +293,19 @@ gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animat
 	// Scanlines drifting upward: the "tape" running in reverse.
 	SCANLINES :: 4
 	for i in 0 ..< SCANLINES {
-		phase := math.mod(f32(i) / SCANLINES + (1 - a.elapsed / max(a.duration, 0.001)) * 1.5, 1)
+		phase := math.mod(f32(i) / SCANLINES + (1 - elapsed / max(duration, 0.001)) * 1.5, 1)
 		line := GP_TEAL
 		line[3] = u8(math.round(60 * envelope))
 		gp_fill(v, {box.x + 2, box.y + 2 + phase * (box.h - 4), box.w - 4, 1}, line)
 	}
 
 	// Banner: « REWINDING · DIVIDE BY 3
-	caption := a.caption
 	title_buf: [LABEL_CAP]u8
-	title := gp_ascii_upper(label_str(&caption), title_buf[:])
+	title := gp_ascii_upper(caption, title_buf[:])
 	banner_buf: [LABEL_CAP + 24]u8
 	banner := fmt.bprintf(banner_buf[:], "« REWINDING · %s", title)
 	if len(title) == 0 { banner = "« REWINDING" }
-	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
+	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, font, .Center)
 }
 
 // Upper-cases ASCII letters only, leaving UTF-8 sequences such as "−" intact.

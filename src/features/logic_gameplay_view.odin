@@ -222,7 +222,11 @@ lg_draw_formula_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 
 	box := gp_rect_formula_box(s.origin_x)
 	gp_box(v, box, {5, 16, 24, 255}, solved ? GP_GREEN : GP_TEAL, 1.5)
-	lg_draw_tiles(v, s)
+	if s.animation.kind != .None {
+		lg_draw_animation(v, s, box)
+	} else {
+		lg_draw_tiles(v, s)
+	}
 
 	// Legend and scope
 	ly := p.y + 231
@@ -251,40 +255,157 @@ lg_draw_formula_panel :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
 
 @(private = "file")
 lg_draw_tiles :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State) {
-	if s.tile_node_count == 0 { return }
-	first := s.tree.nodes[s.tile_nodes[0]].rect
-	fs := clamp(first.w * 0.75, 14, 34)
 	for i in 0 ..< s.tile_node_count {
-		tile := s.tiles.items[i]
 		node := s.tile_nodes[i]
 		r := s.tree.nodes[node].rect
-		cx, cy := r.x + r.w / 2, r.y + r.h / 2
-		lit := logic_gameplay_tile_selected(s, i)
-		if lit { gp_fill(v, r, GP_TEAL_FILL) }
-
-		color := GP_TEXT
-		switch tile.kind {
-		case .Letter:
-			color = GP_VAR
-			underline := r.w * 0.55
-			gp_fill(v, {cx - underline / 2, r.y + r.h - 8, underline, 1.5}, GP_VAR)
-		case .Constant:
-			if !lit { gp_fill(v, r, GP_TILE_CONST) }
-			color = GP_AMBER
-		case .Negation, .Connective:
-			if !lit { gp_fill(v, r, GP_TILE_OP) }
-			color = GP_OP_TEXT
-		case .Open, .Close: color = GP_TEAL_SOFT
-		}
-		gp_text(v, tile.text, cx, cy, fs, color, s.fonts.ui, .Center)
-
 		vis := core.button_visual(s.ix, node)
+		lit := logic_gameplay_tile_selected(s, i)
+		lg_draw_tile(v, s, s.tiles.items[i], r, 1, lit)
 		if lit {
 			gp_outline(v, r, 1.5, GP_TEAL)
 		} else if vis == .Hover || vis == .Pressed {
 			gp_outline(v, r, 1, GP_TEAL_DIM)
 		}
 	}
+}
+
+// Tile glyphs scale with the tile width, which shrinks as formulas grow.
+@(private = "file")
+lg_tile_font_size :: proc(tile_w: f32) -> f32 {
+	return clamp(tile_w * 0.75, 14, 34)
+}
+
+// Glyph colour and tile fill per kind. Letters and brackets have no tile.
+@(private = "file")
+lg_tile_colors :: proc(kind: logic.Tile_Kind) -> (glyph, fill: shared.Color, has_fill: bool) {
+	switch kind {
+	case .Letter: return GP_VAR, {}, false
+	case .Constant: return GP_AMBER, GP_TILE_CONST, true
+	case .Negation, .Connective: return GP_OP_TEXT, GP_TILE_OP, true
+	case .Open, .Close: return GP_TEAL_SOFT, {}, false
+	}
+	return GP_TEXT, {}, false
+}
+
+// One tile in `r` at `alpha` (0 … 1); `glyph_scale` shrinks the glyph (melts).
+@(private = "file")
+lg_draw_tile :: proc(
+	v: ^Gp_View,
+	s: ^Logic_Gameplay_State,
+	tile: logic.Tile,
+	r: shared.Rect,
+	alpha: f32,
+	lit := false,
+	glyph_scale: f32 = 1,
+	draw_fill := true,
+) {
+	glyph, fill, has_fill := lg_tile_colors(tile.kind)
+	if lit {
+		gp_fill(v, r, gp_with_alpha(GP_TEAL_FILL, alpha))
+	} else if has_fill && draw_fill {
+		gp_fill(v, r, gp_with_alpha(fill, alpha))
+	}
+	cx, cy := r.x + r.w / 2, r.y + r.h / 2
+	if tile.kind == .Letter && draw_fill {
+		underline := r.w * 0.55
+		gp_fill(
+			v,
+			{cx - underline / 2, r.y + r.h - 8, underline, 1.5},
+			gp_with_alpha(GP_VAR, alpha),
+		)
+	}
+	size := lg_tile_font_size(r.w) * glyph_scale
+	gp_text(v, tile.text, cx, cy, size, gp_with_alpha(glyph, alpha), s.fonts.ui, .Center)
+}
+
+// ---- Animation ---------------------------------------------------------------
+
+// The move, undo or restart playing in the formula box: every tile where
+// logic_animation_frame puts it. Forward, tiles that come and go fade, under
+// the rule's name; rewinding, they melt, under « REWINDING.
+@(private = "file")
+lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rect) {
+	a := s.animation
+	time := logic_animation_time(a)
+	rewinding := a.playback == .Rewind
+	frame_box := box
+	if rewinding { frame_box.x += gp_rewind_jitter_at(time, a.duration) }
+
+	frame := logic_animation_frame(a, frame_box)
+	for item in frame.items[:frame.count] {
+		switch {
+		case item.presence <= 0:
+		case item.presence >= 1: lg_draw_tile(v, s, item.tile, item.rect, 1)
+		case rewinding: lg_draw_melting_tile(v, s, item, time)
+		case: lg_draw_tile(v, s, item.tile, item.rect, item.presence)
+		}
+	}
+
+	if rewinding {
+		gp_draw_rewind_overlay_at(v, box, time, a.duration, a.caption, s.fonts.mono)
+	} else {
+		buf: [LABEL_CAP]u8
+		banner := gp_ascii_upper(a.caption, buf[:])
+		gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
+	}
+}
+
+// A tile part-way through melting (or re-forming, as time runs backwards):
+// through the renderer's melt effect when it has layers, else as rects.
+@(private = "file")
+lg_draw_melting_tile :: proc(
+	v: ^Gp_View,
+	s: ^Logic_Gameplay_State,
+	item: Logic_Animation_Tile,
+	time: f32,
+) {
+	r := item.rect
+	seed := lg_tile_seed(item.tile)
+	if v.r.begin_layer != nil && v.r.end_layer != nil && v.r.draw_melt != nil {
+		area := gp_scaled(v, gp_melt_area(r))
+		if v.r.begin_layer(area) {
+			lg_draw_tile(v, s, item.tile, r, 1)
+			v.r.end_layer()
+			v.r.draw_melt(
+				area,
+				{
+					melt = 1 - item.presence,
+					seed = f32(seed & 0xFFFF) / 0xFFFF,
+					time = time,
+					tile_h = r.h * v.scale,
+				},
+			)
+			return
+		}
+	}
+	m := gp_melt_shape(r, item.presence, seed)
+	glyph, fill, has_fill := lg_tile_colors(item.tile.kind)
+	if m.puddle_alpha > 0 { gp_fill(v, m.puddle, gp_with_alpha(glyph, 0.55 * m.puddle_alpha)) }
+	for d in m.drips {
+		if d.h >= 0.5 { gp_fill(v, d, gp_with_alpha(glyph, 0.8 * m.drip_alpha)) }
+	}
+	if has_fill && m.body_alpha > 0 { gp_fill(v, m.body, gp_with_alpha(fill, m.body_alpha)) }
+	if m.glyph_alpha > 0 {
+		lg_draw_tile(
+			v,
+			s,
+			item.tile,
+			m.glyph,
+			m.glyph_alpha,
+			glyph_scale = m.glyph_scale,
+			draw_fill = false,
+		)
+	}
+}
+
+// Same text and kind → same drips, wherever the tile is.
+@(private = "file")
+lg_tile_seed :: proc(tile: logic.Tile) -> u32 {
+	h := u32(2166136261) ~ u32(tile.kind)
+	for c in transmute([]u8)tile.text {
+		h = (h ~ u32(c)) * 16777619
+	}
+	return h
 }
 
 @(private = "file")

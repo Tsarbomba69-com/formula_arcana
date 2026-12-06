@@ -39,6 +39,7 @@ Logic_Gameplay_State :: struct {
 	workspace:        Logic_Workspace, // empty (entry_count 0) when the puzzle can't start
 	elapsed:          f32, // seconds; frozen while paused or solved
 	paused:           bool,
+	animation:        Logic_Animation, // the move, undo or restart playing in the formula box
 	viewport:         shared.Viewport,
 	tree:             core.UI_Tree,
 	ix:               core.Interaction,
@@ -113,14 +114,19 @@ init_logic_gameplay :: proc(
 //   Mouse wheel over the moves panel → scroll its cards; a card scrolled
 //     out of the panel can't be clicked
 //   Tick_Input{dt}         → advance the clock (unless paused or solved)
-// While paused, only Pause, Back and the pause button do anything. Restart
-// also resets the clock. Every change rebuilds the tree.
+// While paused, only Pause, Back and the pause button do anything, and the
+// clock and animation hold. Restart also resets the clock. Every change
+// rebuilds the tree.
+// Animations: apply plays the move forward (logic_move_animation); undo
+// rewinds the undone move, captioned with its history title; restart, when
+// moves were made, plays logic_restart_animation. A new one replaces the last.
 update_logic_gameplay :: proc(s: ^Logic_Gameplay_State, events: []core.Event) -> core.Navigation {
 	for event in events {
 		#partial switch input in event {
-		case shared.Tick_Input: if !s.paused && !logic_workspace_solved(&s.workspace) {
-					s.elapsed += max(input.dt, 0)
-				}
+		case shared.Tick_Input:
+			if s.paused { continue }
+			if !logic_workspace_solved(&s.workspace) { s.elapsed += max(input.dt, 0) }
+			logic_animation_tick(&s.animation, input.dt)
 		case shared.Key_Input:
 			if input.key == .Back { return core.Go_Level_Select{difficulty = .Normal} }
 			if input.key == .Pause {
@@ -230,15 +236,35 @@ lg_rebuild :: proc(s: ^Logic_Gameplay_State) {
 
 @(private = "file")
 lg_apply :: proc(s: ^Logic_Gameplay_State) {
-	if !logic_workspace_apply(&s.workspace) { return }
+	w := &s.workspace
+	if w.selected_move < 0 || w.selected_move >= w.moves.count { return }
+	before := logic_workspace_current(w)
+	move := w.moves.items[w.selected_move]
+	if !logic_workspace_apply(w) { return }
+	s.animation = {}
+	if animation, ok := logic_move_animation(before, logic_workspace_current(w), move); ok {
+		s.animation = animation
+	}
 	s.moves_scroll_y = 0
 	s.history_scroll_y = gp_history_content_height(s.workspace.entry_count) // layout clamps it to the end
 	lg_rebuild(s)
 }
 
 @(private = "file")
+// The formula is back at once; the undone move's own animation plays
+// backwards over it, so the tiles travel back to where they were.
 lg_undo :: proc(s: ^Logic_Gameplay_State) {
-	if !logic_workspace_undo(&s.workspace) { return }
+	w := &s.workspace
+	if w.entry_count <= 1 { return }
+	undone := w.entries[w.entry_count - 1]
+	before := w.entries[w.entry_count - 2].formula
+	if !logic_workspace_undo(w) { return }
+	s.animation = {}
+	if animation, ok := logic_move_animation(before, undone.formula, undone.move); ok {
+		animation.playback = .Rewind
+		animation.caption = undone.title
+		s.animation = animation
+	}
 	s.moves_scroll_y = 0
 	lg_rebuild(s)
 }
@@ -246,7 +272,13 @@ lg_undo :: proc(s: ^Logic_Gameplay_State) {
 @(private = "file")
 lg_restart :: proc(s: ^Logic_Gameplay_State) {
 	if s.workspace.entry_count == 0 { return } 	// nothing to go back to
+	abandoned := logic_workspace_current(&s.workspace)
+	had_moves := s.workspace.entry_count > 1
 	logic_workspace_restart(&s.workspace)
+	s.animation = {}
+	if had_moves {
+		s.animation = logic_restart_animation(logic_workspace_current(&s.workspace), abandoned)
+	}
 	s.elapsed = 0
 	s.moves_scroll_y = 0
 	s.history_scroll_y = 0

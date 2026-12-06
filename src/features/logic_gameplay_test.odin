@@ -800,3 +800,158 @@ given_a_broken_logic_puzzle_when_the_screen_opens_then_only_back_works :: proc(t
 	good := init_logic_gameplay(&ctx, puzzles_in(.Logic)[MIRROR], lg_run())
 	testing.expect(t, good.tile_node_count > 0, "a shipped puzzle has tiles")
 }
+
+// ============================================================================
+// Feature: moves animate on screen
+//   Rule: applying a move plays it forward under the rule's name; undo
+//         rewinds the undone move under « REWINDING; restart with progress
+//         melts back to the start. Pausing holds the animation.
+// ============================================================================
+
+@(private = "file")
+lg_layer_begin :: proc(area: shared.Rect) -> bool {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c == nil || c.refuse_layers { return false }
+	c.layers_begun += 1
+	return true
+}
+
+@(private = "file")
+lg_layer_end :: proc() {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c != nil { c.layers_ended += 1 }
+}
+
+@(private = "file")
+lg_layer_melt :: proc(area: shared.Rect, params: shared.Melt_Params) {
+	c := (^Gameplay_Test_Capture)(context.user_ptr)
+	if c == nil || c.melt_count >= len(c.melts) { return }
+	c.melts[c.melt_count].area = area
+	c.melts[c.melt_count].params = params
+	c.melt_count += 1
+}
+
+@(private = "file")
+lg_layer_context :: proc() -> Context {
+	ctx := lg_context()
+	ctx.renderer.begin_layer = lg_layer_begin
+	ctx.renderer.end_layer = lg_layer_end
+	ctx.renderer.draw_melt = lg_layer_melt
+	return ctx
+}
+
+@(test)
+given_a_move_when_applied_then_it_plays_forward_under_the_rules_name_and_ends :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, MIRROR)
+	capture: Gameplay_Test_Capture
+
+	_ = lg_key(&s, .Confirm) // De Morgan
+
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Move)
+	testing.expect_value(t, s.animation.playback, Gameplay_Playback.Forward)
+	testing.expect_value(t, s.animation.caption, "De Morgan's law")
+	lg_tick(&s, LOGIC_MOVE_DURATION / 2)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "DE MORGAN'S LAW"), "the banner names the law")
+	testing.expect(t, lg_has(&capture, "p") && lg_has(&capture, "q"), "the tiles are drawn")
+	lg_tick(&s, LOGIC_MOVE_DURATION)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_a_move_was_applied_when_undone_then_it_rewinds_faster_under_the_rewind_banner :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, BROKEN_PROMISE)
+	capture: Gameplay_Test_Capture
+	lg_click_tile(t, &s, "→")
+	lg_click_move(t, &s, .Implication, .Forward)
+	_ = lg_key(&s, .Confirm)
+	lg_tick(&s, LOGIC_MOVE_DURATION * 2)
+
+	_ = lg_key(&s, .Undo)
+
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Move)
+	testing.expect_value(t, s.animation.playback, Gameplay_Playback.Rewind)
+	testing.expect_value(t, s.animation.caption, "Implication")
+	lg_expect_current(t, &s, "¬(p → q)") // the formula is already back
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "« REWINDING · IMPLICATION"), "the rewind banner")
+	rewind := LOGIC_MOVE_DURATION / GP_REWIND_RATE
+	lg_tick(&s, rewind * 0.9)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Move)
+	lg_tick(&s, rewind * 0.2)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_progress_when_restarted_then_the_formula_melts_back_to_the_start :: proc(t: ^testing.T) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, BROKEN_PROMISE)
+	capture: Gameplay_Test_Capture
+	_ = lg_key(&s, .Confirm) // add ¬¬
+	lg_tick(&s, LOGIC_MOVE_DURATION * 2)
+
+	_ = lg_click(&s, s.restart_node)
+
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Restart)
+	testing.expect_value(t, s.animation.caption, LOGIC_RESTART_CAPTION)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "« REWINDING · BACK TO THE START"), "the rewind banner")
+	lg_tick(&s, s.animation.duration) // rewinds run faster, so this is enough
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_nothing_was_applied_when_restart_or_undo_is_used_then_nothing_animates :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, BROKEN_PROMISE)
+	_ = lg_click(&s, s.restart_node)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+	_ = lg_key(&s, .Undo)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_an_animation_when_paused_then_it_holds_until_play_resumes :: proc(t: ^testing.T) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, MIRROR)
+	_ = lg_key(&s, .Confirm)
+	_ = lg_key(&s, .Pause)
+	lg_tick(&s, LOGIC_MOVE_DURATION * 2)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Move)
+	testing.expect_value(t, s.animation.elapsed, 0)
+	_ = lg_key(&s, .Pause)
+	lg_tick(&s, LOGIC_MOVE_DURATION * 2)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_a_renderer_with_layers_when_an_undo_rewinds_then_vanishing_tiles_melt :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_layer_context()
+	s := lg_open(t, &ctx, MIRROR)
+	capture: Gameplay_Test_Capture
+	_ = lg_key(&s, .Confirm) // De Morgan: ∧ ( ) give way to ∨ and a second ¬
+
+	// Forward, a quarter in: ∧ ( ) are fading out, nothing melts.
+	lg_tick(&s, LOGIC_MOVE_DURATION / 4)
+	lg_draw(&s, ctx, &capture)
+	testing.expect_value(t, capture.melt_count, 0)
+
+	// Rewound, a quarter in: ∨ and the second ¬ are melting away.
+	lg_tick(&s, LOGIC_MOVE_DURATION)
+	_ = lg_key(&s, .Undo)
+	lg_tick(&s, LOGIC_MOVE_DURATION / GP_REWIND_RATE / 4)
+	capture.melt_count = 0
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, capture.melt_count > 0, "tiles melt through the melt effect")
+	testing.expect_value(t, capture.layers_begun, capture.layers_ended)
+}

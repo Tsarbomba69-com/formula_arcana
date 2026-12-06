@@ -1,0 +1,365 @@
+package features
+
+import "../logic"
+import "../shared"
+import "core:math"
+import "core:testing"
+
+// ---- helpers -----------------------------------------------------------------
+
+@(private = "file")
+BOX :: shared.Rect{376, 347, 651, 115} // the formula box at 1440 wide
+
+@(private = "file")
+formula_of :: proc(t: ^testing.T, src: string, loc := #caller_location) -> logic.Formula {
+	f, err := logic.parse_formula(src)
+	testing.expectf(t, err == .None, "%q parses: %v", src, err, loc = loc)
+	return f
+}
+
+// The move with this rule and direction at the part the nth tile reading
+// `text` selects, and the formula it gives.
+@(private = "file")
+move_at :: proc(
+	t: ^testing.T,
+	f: logic.Formula,
+	text: string,
+	nth: int,
+	rule: logic.Rule,
+	direction: logic.Direction,
+	loc := #caller_location,
+) -> (
+	move: logic.Move,
+	after: logic.Formula,
+	ok: bool,
+) {
+	tiles := logic.formula_tiles(f)
+	seen := 0
+	for tile in tiles.items[:tiles.count] {
+		if tile.text != text { continue }
+		if seen < nth {
+			seen += 1
+			continue
+		}
+		moves := logic.valid_moves(f, tile.node)
+		for m in moves.items[:moves.count] {
+			if m.rule != rule || m.direction != direction { continue }
+			result := logic.apply_move(f, m)
+			if result.error != .None { break }
+			return m, result.formula, true
+		}
+		break
+	}
+	testing.expectf(t, false, "no %v %v at tile %q #%d", rule, direction, text, nth, loc = loc)
+	return {}, {}, false
+}
+
+@(private = "file")
+animate :: proc(
+	t: ^testing.T,
+	src: string,
+	text: string,
+	nth: int,
+	rule: logic.Rule,
+	direction: logic.Direction,
+	loc := #caller_location,
+) -> (
+	a: Logic_Animation,
+	ok: bool,
+) {
+	before := formula_of(t, src, loc)
+	move, after := move_at(t, before, text, nth, rule, direction, loc) or_return
+	a, ok = logic_move_animation(before, after, move)
+	testing.expectf(t, ok, "%q: %v animates", src, rule, loc = loc)
+	return
+}
+
+@(private = "file")
+expect_mapping :: proc(t: ^testing.T, a: ^Logic_Animation, want: []int, loc := #caller_location) {
+	if !testing.expectf(
+		t,
+		a.source.count == len(want),
+		"%d source tiles, want %d",
+		a.source.count,
+		len(want),
+		loc = loc,
+	) {
+		return
+	}
+	for w, i in want {
+		testing.expectf(
+			t,
+			a.source_to_result[i] == w,
+			"source tile %d (%q) goes to %d, want %d",
+			i,
+			a.source.items[i].text,
+			a.source_to_result[i],
+			w,
+			loc = loc,
+		)
+	}
+}
+
+@(private = "file")
+near :: proc(a, b: shared.Rect) -> bool {
+	return(
+		math.abs(a.x - b.x) < 0.01 &&
+		math.abs(a.y - b.y) < 0.01 &&
+		math.abs(a.w - b.w) < 0.01 &&
+		math.abs(a.h - b.h) < 0.01 \
+	)
+}
+
+// The frame shows exactly `tiles`, solid, in their own slots, and nothing else.
+@(private = "file")
+shows_exactly :: proc(frame: ^Logic_Animation_Frame, tiles: ^logic.Tile_List) -> bool {
+	visible := 0
+	for item in frame.items[:frame.count] {
+		if item.presence > 0.001 { visible += 1 }
+	}
+	if visible != tiles.count { return false }
+	for i in 0 ..< tiles.count {
+		want := lg_tile_rect(BOX, tiles.count, i)
+		found := false
+		for item in frame.items[:frame.count] {
+			if item.tile.text == tiles.items[i].text &&
+			   near(item.rect, want) &&
+			   item.presence > 0.999 {
+				found = true
+				break
+			}
+		}
+		if !found { return false }
+	}
+	return true
+}
+
+@(private = "file")
+at_time :: proc(a: Logic_Animation, elapsed: f32, playback: Gameplay_Playback) -> Logic_Animation {
+	b := a
+	b.elapsed = elapsed
+	b.playback = playback
+	return b
+}
+
+// ============================================================================
+// Feature: tiles that survive a move travel to their new place
+//   Rule: the unchanged start and end of the formula stay paired in order; in
+//         between, each result tile takes the nearest unused source tile that
+//         reads the same. Other source tiles fade out, other result tiles in.
+// ============================================================================
+
+@(test)
+given_a_commutation_when_animated_then_the_two_sides_swap_places :: proc(t: ^testing.T) {
+	a, ok := animate(t, "p ∧ q", "∧", 0, .Commutation, .Forward)
+	if !ok { return }
+	// p ∧ q → q ∧ p: p and q trade slots, ∧ stays.
+	expect_mapping(t, &a, {2, 1, 0})
+	testing.expect_value(t, a.caption, "Commutation")
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.Move)
+	testing.expect_value(t, a.playback, Gameplay_Playback.Forward)
+	testing.expect_value(t, a.duration, LOGIC_MOVE_DURATION)
+}
+
+@(test)
+given_de_morgan_when_animated_then_letters_travel_and_the_connective_is_replaced :: proc(
+	t: ^testing.T,
+) {
+	a, ok := animate(t, "¬(p ∧ q)", "¬", 0, .De_Morgan, .Forward)
+	if !ok { return }
+	// ¬ ( p ∧ q ) → ¬ p ∨ ¬ q
+	expect_mapping(t, &a, {0, -1, 1, -1, 4, -1})
+	want_matched := [?]bool{true, true, false, false, true}
+	for w, i in want_matched {
+		testing.expectf(t, a.result_matched[i] == w, "result tile %d matched: %v", i, w)
+	}
+	testing.expect_value(t, a.caption, "De Morgan's law")
+}
+
+@(test)
+given_a_move_inside_a_larger_formula_when_animated_then_the_surroundings_stay_paired :: proc(
+	t: ^testing.T,
+) {
+	// r ∧ ¬(p ∧ q) → r ∧ (¬p ∨ ¬q), De Morgan on the inner negation.
+	a, ok := animate(t, "r ∧ ¬(p ∧ q)", "¬", 0, .De_Morgan, .Forward)
+	if !ok { return }
+	// Source: r ∧ ¬ ( p ∧ q ); result: r ∧ ( ¬ p ∨ ¬ q )
+	testing.expect_value(t, a.source_to_result[0], 0) // r
+	testing.expect_value(t, a.source_to_result[1], 1) // the outer ∧
+	testing.expect_value(t, a.source_to_result[2], 3) // ¬ to the nearest ¬
+	testing.expect_value(t, a.source_to_result[3], 2) // (
+	testing.expect_value(t, a.source_to_result[4], 4) // p
+	testing.expect_value(t, a.source_to_result[5], -1) // the inner ∧ is replaced
+	testing.expect_value(t, a.source_to_result[6], 7) // q
+	testing.expect_value(t, a.source_to_result[7], 8) // )
+}
+
+@(test)
+given_absorption_when_animated_then_the_letter_that_survives_is_the_outer_one :: proc(
+	t: ^testing.T,
+) {
+	// p ∧ (p ∨ q) → p: the law keeps the outer p, so that one stays; the
+	// inner p, though nearer the result's slot, goes with the rest.
+	a, ok := animate(t, "p ∧ (p ∨ q)", "∧", 0, .Absorption, .Forward)
+	if !ok { return }
+	expect_mapping(t, &a, {0, -1, -1, -1, -1, -1, -1})
+}
+
+@(test)
+given_an_empty_formula_when_animated_then_there_is_no_animation :: proc(t: ^testing.T) {
+	f := formula_of(t, "p ∧ q")
+	_, ok := logic_move_animation({}, f, {})
+	testing.expect(t, !ok, "no source formula")
+	_, ok = logic_move_animation(f, {}, {})
+	testing.expect(t, !ok, "no result formula")
+}
+
+// ============================================================================
+// Feature: a move animation starts and ends exactly on the formulas
+//   Rule: for ANY move a player can make in the LOGIC catalog, the first frame
+//         is exactly the formula before it and the last exactly the one after
+//         it; rewound, the other way round. Matched tiles read the same, and
+//         no tile is matched twice.
+// ============================================================================
+
+@(test)
+given_every_move_from_every_logic_start_when_animated_then_it_starts_and_ends_on_the_formulas :: proc(
+	t: ^testing.T,
+) {
+	checked := 0
+	for puzzle in puzzles_in(.Logic) {
+		w, err := logic_workspace_init(puzzle)
+		if !testing.expectf(t, err == .None, "%s starts", puzzle.title) { continue }
+		before := logic_workspace_current(&w)
+		tiles := logic.formula_tiles(before)
+		for tile in tiles.items[:tiles.count] {
+			logic_workspace_select(&w, tile.node)
+			for m in w.moves.items[:w.moves.count] {
+				moved := logic.apply_move(before, m)
+				a, ok := logic_move_animation(before, moved.formula, m)
+				if !testing.expectf(t, ok, "%s: %v animates", puzzle.title, m.rule) { return }
+				checked += 1
+
+				used: [logic.MAX_TILES]bool
+				for i in 0 ..< a.source.count {
+					j := a.source_to_result[i]
+					if j < 0 { continue }
+					if !testing.expectf(
+						t,
+						j < a.result.count &&
+						!used[j] &&
+						a.result_matched[j] &&
+						a.source.items[i].text == a.result.items[j].text,
+						"%s %v: source tile %d pairs with result tile %d",
+						puzzle.title,
+						m.rule,
+						i,
+						j,
+					) {
+						return
+					}
+					used[j] = true
+				}
+
+				first := logic_animation_frame(at_time(a, 0, .Forward), BOX)
+				last := logic_animation_frame(at_time(a, a.duration, .Forward), BOX)
+				undo_first := logic_animation_frame(at_time(a, 0, .Rewind), BOX)
+				undo_last := logic_animation_frame(at_time(a, a.duration, .Rewind), BOX)
+				if !testing.expectf(
+					t,
+					shows_exactly(&first, &a.source) &&
+					shows_exactly(&last, &a.result) &&
+					shows_exactly(&undo_first, &a.result) &&
+					shows_exactly(&undo_last, &a.source),
+					"%s %v %v: frames start and end on the formulas",
+					puzzle.title,
+					m.rule,
+					m.direction,
+				) {
+					return
+				}
+			}
+		}
+		logic_workspace_select(&w, before.root)
+	}
+	testing.expect(t, checked > 20, "many moves were checked")
+}
+
+@(test)
+given_a_move_halfway_when_framed_then_its_tiles_are_between_the_two_formulas :: proc(
+	t: ^testing.T,
+) {
+	a, ok := animate(t, "p ∧ q", "∧", 0, .Commutation, .Forward)
+	if !ok { return }
+	frame := logic_animation_frame(at_time(a, a.duration / 2, .Forward), BOX)
+	// p travels from slot 0 to slot 2: halfway, it is strictly in between.
+	from := lg_tile_rect(BOX, 3, 0)
+	to := lg_tile_rect(BOX, 3, 2)
+	found := false
+	for item in frame.items[:frame.count] {
+		if item.tile.text != "p" { continue }
+		found = true
+		testing.expectf(
+			t,
+			item.rect.x > from.x && item.rect.x < to.x,
+			"p at %v, between %v and %v",
+			item.rect,
+			from,
+			to,
+		)
+	}
+	testing.expect(t, found, "p is drawn")
+}
+
+// ============================================================================
+// Feature: restart melts the formula back to the start
+// ============================================================================
+
+@(test)
+given_a_restart_when_it_plays_then_the_abandoned_formula_gives_way_to_the_start :: proc(
+	t: ^testing.T,
+) {
+	start := formula_of(t, "¬(p → q)")
+	abandoned := formula_of(t, "¬¬¬(p → q)")
+	a := logic_restart_animation(start, abandoned)
+
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.Restart)
+	testing.expect_value(t, a.playback, Gameplay_Playback.Rewind)
+	testing.expect_value(t, a.caption, LOGIC_RESTART_CAPTION)
+	testing.expect(t, a.duration > 0, "it takes time")
+	first := logic_animation_frame(a, BOX)
+	testing.expect(t, shows_exactly(&first, &a.result), "it starts on the abandoned formula")
+	a.elapsed = a.duration
+	last := logic_animation_frame(a, BOX)
+	testing.expect(t, shows_exactly(&last, &a.source), "it ends on the start formula")
+}
+
+// ============================================================================
+// Feature: playback
+//   Rule: a move plays for LOGIC_MOVE_DURATION; a rewind replays it faster;
+//         either ends on its own.
+// ============================================================================
+
+@(test)
+given_a_move_animation_when_time_passes_then_it_ends_after_its_duration :: proc(t: ^testing.T) {
+	a, ok := animate(t, "p ∧ q", "∧", 0, .Commutation, .Forward)
+	if !ok { return }
+	logic_animation_tick(&a, LOGIC_MOVE_DURATION * 0.5)
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.Move)
+	testing.expect_value(t, logic_animation_time(a), LOGIC_MOVE_DURATION * 0.5)
+	logic_animation_tick(&a, LOGIC_MOVE_DURATION * 0.6)
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_a_rewind_when_time_passes_then_it_runs_faster_and_backwards :: proc(t: ^testing.T) {
+	a, ok := animate(t, "p ∧ q", "∧", 0, .Commutation, .Forward)
+	if !ok { return }
+	a.playback = .Rewind
+	testing.expect_value(t, logic_animation_time(a), LOGIC_MOVE_DURATION) // starts at "after"
+	rewind := LOGIC_MOVE_DURATION / GP_REWIND_RATE
+	logic_animation_tick(&a, rewind * 0.9)
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.Move)
+	logic_animation_tick(&a, rewind * 0.2)
+	testing.expect_value(t, a.kind, Logic_Animation_Kind.None)
+}
