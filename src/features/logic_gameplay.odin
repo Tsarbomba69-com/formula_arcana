@@ -18,7 +18,7 @@ import "core:log"
 
 // Labels the screen draws (tests read them back from the renderer).
 LOGIC_SOLVED_TEXT :: "EQUIVALENCE PROVEN"
-LOGIC_HINT_LABEL :: "HINT"
+LOGIC_HINT_LABEL :: GP_HINT_LABEL
 LOGIC_SCOPE_WHOLE :: "SCOPE: WHOLE FORMULA"
 
 // Button `action` ids used by the LOGIC tree.
@@ -204,7 +204,7 @@ layout_logic_gameplay :: proc(s: ^Logic_Gameplay_State, ctx: ^Context) {
 	s.tree.nodes[s.apply_node].rect = gp_rect_apply(ox)
 	s.tree.nodes[s.undo_node].rect = gp_rect_undo(ox)
 	s.tree.nodes[s.restart_node].rect = gp_rect_restart(ox)
-	s.tree.nodes[s.hint_node].rect = lg_rect_hint(ox)
+	s.tree.nodes[s.hint_node].rect = gp_rect_hint(ox)
 	s.tree.nodes[s.pause_node].rect = gp_rect_pause(ox)
 }
 
@@ -221,8 +221,6 @@ logic_gameplay_tile_selected :: proc(s: ^Logic_Gameplay_State, index: int) -> bo
 // ---- Actions -------------------------------------------------------------------
 
 LG_TILE_MAX_W :: f32(52)
-LG_HINT_BUTTON_TOP_INSET :: f32(140)
-LG_HINT_BUTTON_H :: f32(34)
 
 @(private = "file")
 lg_rebuild :: proc(s: ^Logic_Gameplay_State) {
@@ -302,15 +300,12 @@ lg_step_move :: proc(s: ^Logic_Gameplay_State, delta: int) {
 // Scrolls the moves panel so the card under the cursor is in view.
 @(private = "file")
 lg_reveal_selected_move :: proc(s: ^Logic_Gameplay_State) {
-	count := s.workspace.moves.count
-	index := s.workspace.selected_move
-	if index < 0 || index >= count { return }
-	card := gp_move_card_rect(s.origin_x, index, count) // unscrolled
-	view := gp_moves_view_rect(s.origin_x)
-	if card.y + card.h - s.moves_scroll_y > view.y + view.h {
-		s.moves_scroll_y = card.y + card.h - (view.y + view.h)
-	}
-	if card.y - s.moves_scroll_y < view.y { s.moves_scroll_y = max(card.y - view.y, 0) }
+	gp_reveal_card(
+		&s.moves_scroll_y,
+		s.origin_x,
+		s.workspace.selected_move,
+		s.workspace.moves.count,
+	)
 }
 
 // ---- Input ---------------------------------------------------------------------
@@ -407,13 +402,6 @@ lg_tile_rect :: proc(box: shared.Rect, count, index: int) -> shared.Rect {
 	total := f32(count) * w + f32(max(count - 1, 0)) * GP_TILE_GAP
 	x := box.x + (box.w - total) / 2 + f32(index) * (w + GP_TILE_GAP)
 	return {x, box.y + GP_TILE_TOP_INSET, w, GP_TILE_H}
-}
-
-// HINT sits in the goal panel, under the goal card.
-lg_rect_hint :: proc(ox: f32) -> shared.Rect {
-	p := gp_rect_goal(ox)
-	t := gp_rect_target(ox)
-	return {t.x, p.y + LG_HINT_BUTTON_TOP_INSET, t.w, LG_HINT_BUTTON_H}
 }
 
 lg_moves_scroll_max :: proc(s: ^Logic_Gameplay_State) -> f32 {

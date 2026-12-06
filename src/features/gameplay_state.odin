@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../core"
 import "../shared"
 import "core:log"
@@ -25,7 +26,10 @@ Gameplay_Action :: enum int {
 	Restart,
 	Pause,
 	Category_Tab,
+	Hint,
 }
+
+GP_HINT_LABEL :: "HINT"
 
 Gameplay_Fonts :: struct {
 	ui, display, mono, math, math_italic: shared.Font_Id,
@@ -46,7 +50,7 @@ Gameplay_Selection_Kind :: enum {
 Gameplay_Selection :: struct {
 	kind:        Gameplay_Selection_Kind,
 	token_index: int, // tile index for operator or term selection
-	term:        Expr_Id,
+	term:        algebra.Expr_Id,
 }
 
 Gameplay_State :: struct {
@@ -61,14 +65,14 @@ Gameplay_State :: struct {
 	font:              shared.Font_Id,
 
 	// Interactive nodes (rebuilt together with the tree after every state change).
-	move_nodes:        [MAX_MOVES]int,
+	move_nodes:        [algebra.MAX_MOVES]int,
 	move_node_count:   int,
 	moves_scroll_y:    f32,
 	history_scroll_y:  f32,
 	scroll_drag:       Gameplay_Scroll_Drag,
 	scroll_drag_y:     f32,
 	scroll_drag_start: f32,
-	tile_nodes:        [MAX_TOKENS]int, // index == token index
+	tile_nodes:        [algebra.MAX_TOKENS]int, // index == token index
 	tile_node_count:   int,
 	selection:         Gameplay_Selection,
 	formula_animation: Gameplay_Animation,
@@ -76,6 +80,7 @@ Gameplay_State :: struct {
 	undo_node:         int,
 	restart_node:      int,
 	pause_node:        int,
+	hint_node:         int, // HINT: workspace_take_hint (goal panel, gp_rect_hint)
 	tab_nodes:         [Category]int, // category tabs: filter the valid moves
 
 	// Visuals (owned by gameplay_view.odin)
@@ -84,7 +89,7 @@ Gameplay_State :: struct {
 	measure:           shared.Measure_Text, // kept so update_gameplay can call gameplay_rebuild
 	design:            shared.Vec2, // window size in design units
 	origin_x:          f32, // left margin that centres the 1440-wide content
-	tokens:            Token_List, // tiles of the current formula (index == tile_nodes index)
+	tokens:            algebra.Token_List, // tiles of the current formula (index == tile_nodes index)
 	tile_font_size:    f32,
 }
 
@@ -99,7 +104,11 @@ init_gameplay :: proc(ctx: ^Context, puzzle: Puzzle, run: Run_Info) -> (state: G
 	state.puzzle = puzzle
 	state.run = run
 
-	workspace, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form)
+	workspace, err := workspace_init(
+		puzzle.start,
+		CATEGORIES[puzzle.category].goal_form,
+		puzzle.par,
+	)
 	if err == .None {
 		state.workspace = workspace
 	} else {
@@ -267,7 +276,7 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) -> core.Navigation {
 	for i in 0 ..< s.tile_node_count {
 		if node == s.tile_nodes[i] {
 			token := s.tokens.items[i]
-			if token.term != NO_EXPR {
+			if token.term != algebra.NO_EXPR {
 				workspace_toggle_term(&s.workspace, token.term)
 				gameplay_rebuild(s)
 			} else if token.kind == .Operator {
@@ -281,9 +290,25 @@ gameplay_activate :: proc(s: ^Gameplay_State, node: int) -> core.Navigation {
 	case s.apply_node: _ = gameplay_apply_selected(s)
 	case s.undo_node: _ = gameplay_undo(s)
 	case s.restart_node: gameplay_restart(s)
+	case s.hint_node: gameplay_hint(s)
 	case s.pause_node: s.paused = true
 	}
 	return nil
+}
+
+// HINT: shows the next move of a shortest solution (workspace_take_hint),
+// scrolling its card into view. Nothing is applied. Ignored while paused or
+// once solved.
+gameplay_hint :: proc(s: ^Gameplay_State) {
+	if s.paused || workspace_solved(&s.workspace) { return }
+	if !workspace_take_hint(&s.workspace) { return }
+	gp_reveal_card(
+		&s.moves_scroll_y,
+		s.origin_x,
+		s.workspace.selected_move,
+		s.workspace.moves.count,
+	)
+	gameplay_rebuild(s)
 }
 
 // A tab narrows the valid moves to its category; clicking the active tab again

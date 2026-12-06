@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../shared"
 import "core:fmt"
 import "core:math"
@@ -51,7 +52,7 @@ gp_transient_style :: proc(playback: Gameplay_Playback) -> Gp_Transient_Style {
 // a token that vanished during the move re-forms, and one that appeared melts.
 gp_draw_transient_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	r: shared.Rect,
 	font_size: f32,
 	presence: f32,
@@ -82,7 +83,7 @@ gp_melt_area :: proc(r: shared.Rect) -> shared.Rect {
 // caller then draws the rect melt instead.
 gp_draw_shader_melting_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	r: shared.Rect,
 	font_size: f32,
 	presence: f32,
@@ -206,10 +207,10 @@ gp_melt_hash :: proc(seed, salt: u32) -> f32 {
 }
 
 // Same token text and kind → same drips, wherever the tile is.
-gp_token_seed :: proc(token: Token) -> u32 {
+gp_token_seed :: proc(token: algebra.Token) -> u32 {
 	tok := token
 	h := u32(2166136261) ~ u32(token.kind)
-	for c in transmute([]u8)label_str(&tok.text) {
+	for c in transmute([]u8)algebra.label_str(&tok.text) {
 		h = (h ~ u32(c)) * 16777619
 	}
 	return h
@@ -217,7 +218,7 @@ gp_token_seed :: proc(token: Token) -> u32 {
 
 gp_draw_melting_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	r: shared.Rect,
 	font_size: f32,
 	presence: f32,
@@ -271,7 +272,14 @@ gp_rewind_jitter_at :: proc(elapsed, duration: f32) -> f32 {
 
 gp_draw_rewind_overlay :: proc(v: ^Gp_View, box: shared.Rect, a: Gameplay_Animation) {
 	caption := a.caption
-	gp_draw_rewind_overlay_at(v, box, a.elapsed, a.duration, label_str(&caption), v.s.fonts.mono)
+	gp_draw_rewind_overlay_at(
+		v,
+		box,
+		a.elapsed,
+		a.duration,
+		algebra.label_str(&caption),
+		v.s.fonts.mono,
+	)
 }
 
 // The rewind look over the formula box, shared by both gameplay screens: a
@@ -300,9 +308,9 @@ gp_draw_rewind_overlay_at :: proc(
 	}
 
 	// Banner: « REWINDING · DIVIDE BY 3
-	title_buf: [LABEL_CAP]u8
+	title_buf: [algebra.LABEL_CAP]u8
 	title := gp_ascii_upper(caption, title_buf[:])
-	banner_buf: [LABEL_CAP + 24]u8
+	banner_buf: [algebra.LABEL_CAP + 24]u8
 	banner := fmt.bprintf(banner_buf[:], "« REWINDING · %s", title)
 	if len(title) == 0 { banner = "« REWINDING" }
 	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, font, .Center)
@@ -390,7 +398,7 @@ gp_draw_distribution_animation :: proc(
 gp_draw_distribution_source :: proc(
 	v: ^Gp_View,
 	box: shared.Rect,
-	tokens: Token_List,
+	tokens: algebra.Token_List,
 	highlight_index: int,
 	presence: f32,
 ) {
@@ -497,7 +505,7 @@ gp_rect_grow :: proc(r: shared.Rect, d: f32) -> shared.Rect {
 gp_balance_landing :: proc(
 	box: shared.Rect,
 	p: ^Gameplay_Balance_Animation,
-	side: Side,
+	side: algebra.Side,
 ) -> shared.Rect {
 	src, res := &p.source_tokens, &p.result_tokens
 	src_eq := gp_token_index_of(src, "=")
@@ -595,10 +603,10 @@ gp_draw_balance_animation :: proc(
 	sign := p.adding ? "+" : "−"
 	chip_text: string
 	coef_buf: [24]u8
-	coef_text := format_rational(p.coef, coef_buf[:])
+	coef_text := algebra.format_rational(p.coef, coef_buf[:])
 	if p.var_name != 0 {
 		name := [1]u8{p.var_name}
-		if p.coef == ONE {
+		if p.coef == (algebra.Rational{1, 1}) {
 			chip_text = fmt.bprintf(chip_buf[:], "%s%s", sign, string(name[:]))
 		} else {
 			chip_text = fmt.bprintf(chip_buf[:], "%s%s%s", sign, coef_text, string(name[:]))
@@ -609,7 +617,7 @@ gp_draw_balance_animation :: proc(
 	tile_w := gp_formula_tile_width(box, src.count)
 	chip_h := GP_TILE_H * 0.62
 	chip_font := src_font * 0.85
-	for side in Side {
+	for side in algebra.Side {
 		landing := gp_balance_landing(box, &p, side)
 		lx, ly := landing.x + landing.w / 2, landing.y + landing.h / 2
 		annihilates := p.cancels && side == p.target_side
@@ -755,11 +763,16 @@ gp_draw_scale_animation :: proc(
 	chip_buf: [24]u8
 	op := p.dividing ? "÷" : "×"
 	factor_buf: [24]u8
-	chip_text := fmt.bprintf(chip_buf[:], "%s%s", op, format_rational(p.factor, factor_buf[:]))
+	chip_text := fmt.bprintf(
+		chip_buf[:],
+		"%s%s",
+		op,
+		algebra.format_rational(p.factor, factor_buf[:]),
+	)
 	tile_w := gp_formula_tile_width(box, src.count)
 	chip_h := GP_TILE_H * 0.62
 	chip_font := src_font * 0.85
-	for side in Side {
+	for side in algebra.Side {
 		whole := side == .Left ? left_side : right_side
 		target := side == .Left ? left_target : right_side
 		cx := whole.x + whole.w / 2
@@ -1124,7 +1137,7 @@ gp_draw_swap_animation :: proc(
 
 gp_draw_swap_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	from, to: shared.Rect,
 	theta, cap, font: f32,
 ) {
@@ -1137,7 +1150,7 @@ gp_draw_swap_token :: proc(
 
 gp_draw_reflow_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	from, to: shared.Rect,
 	from_font, to_font, progress: f32,
 ) {
@@ -1153,7 +1166,7 @@ gp_draw_reflow_token :: proc(
 
 gp_draw_swap_token_reflow :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	from, to: shared.Rect,
 	theta, cap, from_font, to_font, progress: f32,
 ) {

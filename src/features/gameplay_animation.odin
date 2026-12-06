@@ -1,5 +1,7 @@
 package features
 
+import "../algebra"
+
 // Formula animations: payload types, playback timing, and the preparers that
 // build each payload from a move's source and result tokens. Drawing lives in
 // gameplay_animation_view.odin.
@@ -7,18 +9,18 @@ package features
 Gameplay_No_Animation :: struct {}
 
 Gameplay_Distribution_Animation :: struct {
-	source_tokens:    Token_List,
-	result_tokens:    Token_List, // cross-faded in while the source settles out
+	source_tokens:    algebra.Token_List,
+	result_tokens:    algebra.Token_List, // cross-faded in while the source settles out
 	multiplier_index: int,
-	target_indices:   [MAX_TERMS]int,
+	target_indices:   [algebra.MAX_TERMS]int,
 	target_count:     int,
 }
 
 Gameplay_Magnet_Animation :: struct {
-	source_tokens:       Token_List,
-	result_tokens:       Token_List,
-	source_indices:      [MAX_TOKENS]int,
-	destination_indices: [MAX_TOKENS]int,
+	source_tokens:       algebra.Token_List,
+	result_tokens:       algebra.Token_List,
+	source_indices:      [algebra.MAX_TOKENS]int,
+	destination_indices: [algebra.MAX_TOKENS]int,
 	pair_count:          int,
 }
 
@@ -31,8 +33,8 @@ Swap_Shape :: enum {
 }
 
 Gameplay_Swap_Animation :: struct {
-	source_tokens: Token_List,
-	result_tokens: Token_List,
+	source_tokens: algebra.Token_List,
+	result_tokens: algebra.Token_List,
 	shape:         Swap_Shape,
 	swap_start:    int, // first token of the swapped region
 	swap_a_len:    int, // tokens in term A (left of the operator)
@@ -43,14 +45,14 @@ Gameplay_Swap_Animation :: struct {
 // target term on one side and merges into (or joins) the other, then the formula
 // reflows into the result. No other terms are combined.
 Gameplay_Balance_Animation :: struct {
-	source_tokens:      Token_List,
-	result_tokens:      Token_List,
+	source_tokens:      algebra.Token_List,
+	result_tokens:      algebra.Token_List,
 	adding:             bool, // chip reads "+c" (true) or "−c"
-	coef:               Rational, // magnitude of the operand: 4, 1/2
+	coef:               algebra.Rational, // magnitude of the operand: 4, 1/2
 	var_name:           u8, // 0 for a constant operand
-	target_side:        Side,
+	target_side:        algebra.Side,
 	cancels:            bool, // the target term disappears from the result
-	cancelled:          [MAX_TOKENS]bool, // source tokens that annihilate with the chip
+	cancelled:          [algebra.MAX_TOKENS]bool, // source tokens that annihilate with the chip
 	merge_lo, merge_hi: int, // source term on the other side the chip merges into; -1 if none
 	alignment:          Token_Alignment, // surviving source tokens glide, the rest fade
 }
@@ -59,11 +61,11 @@ Gameplay_Balance_Animation :: struct {
 // each side, annihilates the coefficient (and its sign) on the left, merges into
 // the constant on the right (c → c/a), then the formula reflows into "x = …".
 Gameplay_Scale_Animation :: struct {
-	source_tokens:        Token_List,
-	result_tokens:        Token_List,
+	source_tokens:        algebra.Token_List,
+	result_tokens:        algebra.Token_List,
 	dividing:             bool, // chip reads "÷a" (true) or "×k"
-	factor:               Rational, // the coefficient divided by, or the reciprocal multiplied by
-	cancelled:            [MAX_TOKENS]bool, // coefficient tokens (sign and number) cleared by the chip
+	factor:               algebra.Rational, // the coefficient divided by, or the reciprocal multiplied by
+	cancelled:            [algebra.MAX_TOKENS]bool, // coefficient tokens (sign and number) cleared by the chip
 	alignment:            Token_Alignment, // only x and = are mapped; the value morphs separately
 	value_lo, value_hi:   int, // source tokens of the right-hand value (c)
 	result_lo, result_hi: int, // result tokens of the new value (c/a or c·k)
@@ -72,12 +74,12 @@ Gameplay_Scale_Animation :: struct {
 // Which source token lands in which result slot. -1 / false: no counterpart, so
 // the token fades out (source) or in (result).
 Token_Alignment :: struct {
-	source_to_result: [MAX_TOKENS]int,
-	result_matched:   [MAX_TOKENS]bool,
+	source_to_result: [algebra.MAX_TOKENS]int,
+	result_matched:   [algebra.MAX_TOKENS]bool,
 }
 
 gp_alignment_empty :: proc() -> (a: Token_Alignment) {
-	for i in 0 ..< MAX_TOKENS { a.source_to_result[i] = -1 }
+	for i in 0 ..< algebra.MAX_TOKENS { a.source_to_result[i] = -1 }
 	return
 }
 
@@ -95,8 +97,8 @@ Gameplay_Animation_Payload :: union {
 // the puddles. Built as a forward timeline start → abandoned and played as a
 // rewind, so it shares the undo overlay and melt with no special cases.
 Gameplay_Restart_Animation :: struct {
-	source_tokens: Token_List, // the puzzle's start formula
-	result_tokens: Token_List, // the formula being abandoned
+	source_tokens: algebra.Token_List, // the puzzle's start formula
+	result_tokens: algebra.Token_List, // the formula being abandoned
 }
 
 Gp_Restart_Formula :: enum {
@@ -117,15 +119,15 @@ gp_restart_presence :: proc(t: f32, index, count: int, formula: Gp_Restart_Formu
 
 GP_RESTART_DURATION :: f32(1.6)
 
-gameplay_restart_animation :: proc(start, abandoned: Equation) -> (a: Gameplay_Animation) {
+gameplay_restart_animation :: proc(start, abandoned: algebra.Equation) -> (a: Gameplay_Animation) {
 	a.source = start
 	a.result = abandoned
 	a.duration = GP_RESTART_DURATION
 	a.playback = .Rewind
-	label_set(&a.caption, "Back to the start")
+	algebra.label_set(&a.caption, "Back to the start")
 	a.payload = Gameplay_Restart_Animation {
-		source_tokens = tokenize(start),
-		result_tokens = tokenize(abandoned),
+		source_tokens = algebra.tokenize(start),
+		result_tokens = algebra.tokenize(abandoned),
 	}
 	return
 }
@@ -140,11 +142,11 @@ Gameplay_Playback :: enum {
 Gameplay_Animation :: struct {
 	elapsed:  f32, // playback clock: 0 → duration, advanced at gameplay_playback_rate
 	duration: f32, // length of the move's own timeline, in seconds at forward speed
-	source:   Equation, // always the move's "before", whatever the playback
-	result:   Equation, // always the move's "after"
+	source:   algebra.Equation, // always the move's "before", whatever the playback
+	result:   algebra.Equation, // always the move's "after"
 	payload:  Gameplay_Animation_Payload,
 	playback: Gameplay_Playback,
-	caption:  Label, // Rewind: the undone step's title, e.g. "Divide by 3"
+	caption:  algebra.Label, // Rewind: the undone step's title, e.g. "Divide by 3"
 }
 
 // Rewinds replay a move the player already watched, so they run faster.
@@ -174,8 +176,8 @@ GP_SCALE_DURATION :: f32(1.5)
 // Every preparer has the same shape: (source, result, move) -> (payload,
 // duration, ok). ok == false means no animation; the result just appears.
 gameplay_move_animation :: proc(
-	before, after: Equation,
-	move: Move,
+	before, after: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Animation,
 	ok: bool,
@@ -232,21 +234,23 @@ gameplay_move_animation :: proc(
 
 // Distribute: the multiplier visits each term inside the brackets in turn.
 gameplay_prepare_distribution_animation :: proc(
-	source, result: Equation,
-	move: Move,
+	source, result: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Distribution_Animation,
 	duration: f32,
 	ok: bool,
 ) {
 	animation.multiplier_index = -1
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	tokens := &animation.source_tokens
 	open_index := -1
 	for i in 0 ..< tokens.count {
 		token := tokens.items[i]
-		if token.term == move.target && token.kind == .Paren && label_str(&token.text) == "(" {
+		if token.term == move.target &&
+		   token.kind == .Paren &&
+		   algebra.label_str(&token.text) == "(" {
 			open_index = i
 			break
 		}
@@ -273,13 +277,13 @@ gameplay_prepare_distribution_animation :: proc(
 	for i := open_index + 1; i < tokens.count; i += 1 {
 		token := tokens.items[i]
 		if token.kind == .Paren {
-			text := label_str(&token.text)
+			text := algebra.label_str(&token.text)
 			if text == "(" { depth += 1 }
 			if text == ")" { depth -= 1 }
 			if depth == 0 { break }
 		}
 		if depth == 1 && token.kind == .Operator {
-			text := label_str(&token.text)
+			text := algebra.label_str(&token.text)
 			if text != "+" && text != "−" { continue }
 			next := i + 1
 			for next < tokens.count && tokens.items[next].kind == .Operator {
@@ -287,7 +291,7 @@ gameplay_prepare_distribution_animation :: proc(
 			}
 
 			if next == first { continue }
-			if next < tokens.count && animation.target_count < MAX_TERMS {
+			if next < tokens.count && animation.target_count < algebra.MAX_TERMS {
 				animation.target_indices[animation.target_count] = next
 				animation.target_count += 1
 			}
@@ -301,16 +305,16 @@ gameplay_prepare_distribution_animation :: proc(
 
 // Combine: like terms are pulled into the combined term (provenance from algebra).
 gameplay_prepare_magnet_animation :: proc(
-	source, result: Equation,
-	move: Move,
+	source, result: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Magnet_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
-	mapping := move_animation_map(source, result, move)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
+	mapping := algebra.move_animation_map(source, result, move)
 	for pair in mapping.pairs[:mapping.count] {
 		animation.source_indices[animation.pair_count] = pair.source_token
 		animation.destination_indices[animation.pair_count] = pair.destination_token
@@ -325,15 +329,15 @@ gameplay_prepare_magnet_animation :: proc(
 // product is unchanged, so the product's first tile index is also the index of
 // its value in the result.
 gameplay_prepare_product_animation :: proc(
-	source, result: Equation,
-	move: Move,
+	source, result: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Magnet_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	src, res := &animation.source_tokens, &animation.result_tokens
 	lo, hi := -1, -1
 	for i in 0 ..< src.count {
@@ -352,9 +356,9 @@ gameplay_prepare_product_animation :: proc(
 	return animation, GP_MAGNET_DURATION, true
 }
 
-gp_token_index_of :: proc(tokens: ^Token_List, text: string) -> int {
+gp_token_index_of :: proc(tokens: ^algebra.Token_List, text: string) -> int {
 	for i in 0 ..< tokens.count {
-		if tokens.items[i].kind == .Operator && label_str(&tokens.items[i].text) == text {
+		if tokens.items[i].kind == .Operator && algebra.label_str(&tokens.items[i].text) == text {
 			return i
 		}
 	}
@@ -365,15 +369,15 @@ gp_token_index_of :: proc(tokens: ^Token_List, text: string) -> int {
 // so unchanged tokens can glide to their new slot while the rest fades.
 // `matched` is how many source tokens found a counterpart.
 gp_align_tokens :: proc(
-	src, res: ^Token_List,
-	skip: ^[MAX_TOKENS]bool,
+	src, res: ^algebra.Token_List,
+	skip: ^[algebra.MAX_TOKENS]bool,
 ) -> (
 	alignment: Token_Alignment,
 	matched: int,
 ) {
 	alignment = gp_alignment_empty()
 	n, m := src.count, res.count
-	dp: [MAX_TOKENS + 1][MAX_TOKENS + 1]int
+	dp: [algebra.MAX_TOKENS + 1][algebra.MAX_TOKENS + 1]int
 	for i := n - 1; i >= 0; i -= 1 {
 		for j := m - 1; j >= 0; j -= 1 {
 			if !skip[i] && gp_token_same(src.items[i], res.items[j]) {
@@ -403,15 +407,15 @@ gp_align_tokens :: proc(
 
 // Add / subtract to both sides: see Gameplay_Balance_Animation.
 gameplay_prepare_balance_animation :: proc(
-	source, result: Equation,
-	move: Move,
+	source, result: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Balance_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	src, res := &animation.source_tokens, &animation.result_tokens
 	animation.adding = move.kind == .Add_To_Both
 	animation.coef = move.operand.coef
@@ -422,7 +426,7 @@ gameplay_prepare_balance_animation :: proc(
 	if move.operand.has_var {
 		for i in 0 ..< src.count {
 			if src.items[i].kind == .Variable {
-				animation.var_name = label_str(&src.items[i].text)[0]
+				animation.var_name = algebra.label_str(&src.items[i].text)[0]
 				break
 			}
 		}
@@ -438,14 +442,14 @@ gameplay_prepare_balance_animation :: proc(
 	}
 	first := -1
 	for i in side_lo ..< side_hi {
-		if src.items[i].term == move.target && move.target != NO_EXPR {
+		if src.items[i].term == move.target && move.target != algebra.NO_EXPR {
 			animation.cancelled[i] = true
 			if first < 0 { first = i }
 		}
 	}
 	if first < 0 { return }
 	if first > side_lo && src.items[first - 1].kind == .Operator {
-		sign := label_str(&src.items[first - 1].text)
+		sign := algebra.label_str(&src.items[first - 1].text)
 		if sign == "+" || sign == "−" { animation.cancelled[first - 1] = true }
 	}
 
@@ -457,7 +461,7 @@ gameplay_prepare_balance_animation :: proc(
 	// the new term appears at the end of that side.
 	for i := other_lo; i < other_hi; i += 1 {
 		term := src.items[i].term
-		if term == NO_EXPR { continue }
+		if term == algebra.NO_EXPR { continue }
 		lo, hi := i, i
 		for k in i + 1 ..< other_hi {
 			if src.items[k].term == term { hi = k }
@@ -486,15 +490,15 @@ gameplay_prepare_balance_animation :: proc(
 // two 5s, while the animation shows 5 turning into −5. No animation for any
 // other shape.
 gameplay_prepare_scale_animation :: proc(
-	source, result: Equation,
-	move: Move,
+	source, result: algebra.Equation,
+	move: algebra.Move,
 ) -> (
 	animation: Gameplay_Scale_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	src, res := &animation.source_tokens, &animation.result_tokens
 	animation.dividing = move.kind == .Divide_Both
 	animation.factor = move.operand.coef
@@ -522,9 +526,9 @@ gameplay_prepare_scale_animation :: proc(
 	return animation, GP_SCALE_DURATION, true
 }
 
-gp_token_same :: proc(a, b: Token) -> bool {
+gp_token_same :: proc(a, b: algebra.Token) -> bool {
 	x, y := a, b
-	return a.kind == b.kind && label_str(&x.text) == label_str(&y.text)
+	return a.kind == b.kind && algebra.label_str(&x.text) == algebra.label_str(&y.text)
 }
 
 // One past the last source token the swap moves. Signed_Terms blocks carry
@@ -537,7 +541,12 @@ gp_swap_region_end :: proc(p: Gameplay_Swap_Animation) -> int {
 
 // True when a[a_at ..< a_at+n] and b[b_at ..< b_at+n] hold the same tokens.
 // Out-of-range spans never match.
-gp_ranges_match :: proc(a: ^Token_List, a_at: int, b: ^Token_List, b_at, n: int) -> bool {
+gp_ranges_match :: proc(
+	a: ^algebra.Token_List,
+	a_at: int,
+	b: ^algebra.Token_List,
+	b_at, n: int,
+) -> bool {
 	if n < 0 || a_at < 0 || b_at < 0 || a_at + n > a.count || b_at + n > b.count { return false }
 	for k in 0 ..< n {
 		if !gp_token_same(a.items[a_at + k], b.items[b_at + k]) { return false }
@@ -545,33 +554,33 @@ gp_ranges_match :: proc(a: ^Token_List, a_at: int, b: ^Token_List, b_at, n: int)
 	return true
 }
 
-gp_token_is_op :: proc(t: Token, text: string) -> bool {
+gp_token_is_op :: proc(t: algebra.Token, text: string) -> bool {
 	x := t
-	return t.kind == .Operator && label_str(&x.text) == text
+	return t.kind == .Operator && algebra.label_str(&x.text) == text
 }
 
-gp_token_is_paren :: proc(t: Token, text: string) -> bool {
+gp_token_is_paren :: proc(t: algebra.Token, text: string) -> bool {
 	x := t
-	return t.kind == .Paren && label_str(&x.text) == text
+	return t.kind == .Paren && algebra.label_str(&x.text) == text
 }
 
 // A constant/variable token glued to its neighbour (the "2" in "2x") belongs to the same term.
-gp_token_is_atom :: proc(t: Token) -> bool {
+gp_token_is_atom :: proc(t: algebra.Token) -> bool {
 	return t.kind == .Constant || t.kind == .Variable || t.kind == .Paren
 }
 
 // Commute: two adjacent terms orbit into each other's slot. Rather than trust
 // token→term ids, the two blocks are found by diffing the token streams.
 gameplay_prepare_swap_animation :: proc(
-	source, result: Equation,
-	_: Move,
+	source, result: algebra.Equation,
+	_: algebra.Move,
 ) -> (
 	animation: Gameplay_Swap_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	src, res := &animation.source_tokens, &animation.result_tokens
 	if src.count < 3 { return }
 	switch {
@@ -588,15 +597,15 @@ gameplay_prepare_swap_animation :: proc(
 // Split on the "=" tile itself: a token shared by both sides (a leading "−")
 // would fool the diff-based Plain matcher.
 gameplay_prepare_sides_animation :: proc(
-	source, result: Equation,
-	_: Move,
+	source, result: algebra.Equation,
+	_: algebra.Move,
 ) -> (
 	animation: Gameplay_Swap_Animation,
 	duration: f32,
 	ok: bool,
 ) {
-	animation.source_tokens = tokenize(source)
-	animation.result_tokens = tokenize(result)
+	animation.source_tokens = algebra.tokenize(source)
+	animation.result_tokens = algebra.tokenize(result)
 	src, res := &animation.source_tokens, &animation.result_tokens
 	equals := gp_token_index_of(src, "=")
 	if equals <= 0 || equals >= src.count - 1 || res.count != src.count { return }
@@ -615,7 +624,7 @@ gameplay_prepare_sides_animation :: proc(
 //   source: prefix A − B suffix        result: prefix − B + A suffix
 gp_match_minus_follows_b :: proc(
 	animation: ^Gameplay_Swap_Animation,
-	src, res: ^Token_List,
+	src, res: ^algebra.Token_List,
 ) -> bool {
 	for start in 0 ..< src.count {
 		if !gp_ranges_match(src, 0, res, 0, start) { break }
@@ -651,7 +660,7 @@ gp_match_minus_follows_b :: proc(
 // Term A of the payload is the signed `−B`, so its minus travels with it.
 gp_match_minus_leads_a :: proc(
 	animation: ^Gameplay_Swap_Animation,
-	src, res: ^Token_List,
+	src, res: ^algebra.Token_List,
 ) -> bool {
 	for start in 0 ..< src.count {
 		if !gp_ranges_match(src, 0, res, 0, start) { break }
@@ -685,7 +694,7 @@ gp_match_minus_leads_a :: proc(
 // `+`/`−` outside its own brackets, the `)` closing the group it sits in, `=`,
 // or the end of its side. Token term ids cannot tell terms apart here: every
 // tile inside a group carries the group's id.
-gp_term_end :: proc(tokens: ^Token_List, start: int) -> int {
+gp_term_end :: proc(tokens: ^algebra.Token_List, start: int) -> int {
 	if start >= tokens.count { return tokens.count }
 	side := tokens.items[start].side
 	depth := 0
@@ -708,9 +717,15 @@ gp_term_end :: proc(tokens: ^Token_List, start: int) -> int {
 
 // `s₁ A s₂ B` → `s₂ B s₁ A` as two signed blocks, whichever order they are in;
 // also inside a group: "3(x + 2 − 5)" → "3(x − 5 + 2)".
-gp_match_signed_terms :: proc(animation: ^Gameplay_Swap_Animation, src, res: ^Token_List) -> bool {
-	is_sign :: proc(t: Token) -> bool { return gp_token_is_op(t, "+") || gp_token_is_op(t, "−") }
-	is_term_start :: proc(t: Token) -> bool {
+gp_match_signed_terms :: proc(
+	animation: ^Gameplay_Swap_Animation,
+	src, res: ^algebra.Token_List,
+) -> bool {
+	is_sign :: proc(t: algebra.Token) -> bool {return(
+			gp_token_is_op(t, "+") ||
+			gp_token_is_op(t, "−") \
+		)}
+	is_term_start :: proc(t: algebra.Token) -> bool {
 		return t.kind == .Constant || t.kind == .Variable || gp_token_is_paren(t, "(")
 	}
 	for start in 0 ..< src.count {
@@ -751,7 +766,10 @@ gp_match_signed_terms :: proc(animation: ^Gameplay_Swap_Animation, src, res: ^To
 
 // `A op B` → `B op A` with the same token count; only the swapped region differs:
 //   source: [ A: lo .. lo+a_len )  OP  [ B ]      result: [ B ]  OP  [ A ]
-gp_match_plain :: proc(animation: ^Gameplay_Swap_Animation, src, res: ^Token_List) -> bool {
+gp_match_plain :: proc(
+	animation: ^Gameplay_Swap_Animation,
+	src, res: ^algebra.Token_List,
+) -> bool {
 	lo, hi := -1, -1
 	for i in 0 ..< src.count {
 		if !gp_token_same(src.items[i], res.items[i]) {

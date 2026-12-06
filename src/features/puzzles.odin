@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../core"
 
 // Puzzle catalog, the categories it is grouped into, and the HUD run info
@@ -67,7 +68,7 @@ CATEGORIES := [Category]Category_Info {
 // name it and the gameplay tabs filter by it.
 //   ARITHMETIC: rules that hold for plain numbers.
 //   ALGEBRA:    rules about the unknown or balancing an equation.
-move_category :: proc(kind: Move_Kind) -> Category {
+move_category :: proc(kind: algebra.Move_Kind) -> Category {
 	switch kind {
 	case .Multiply_Constants, .Combine_Constants, .Distribute, .Commute, .Associate:
 		return .Arithmetic
@@ -85,13 +86,15 @@ move_category :: proc(kind: Move_Kind) -> Category {
 
 // One puzzle: its category, where the formula starts, and its flavour text.
 // ALGEBRA and ARITHMETIC infer the goal from `start` (puzzle_goal); LOGIC
-// writes it down, with the par a shortest solution takes.
+// writes it down. Every puzzle states its par: the moves a shortest solution
+// takes (for an inferred goal, of the moves the screen offers), checked
+// against the solver by the tests.
 Puzzle :: struct {
 	title:    string,
 	category: Category,
 	start:    string, // "3(x − 4) + 8 = 2x + 17"   (inferred goal: "x = 21")
 	goal:     string, // authored goal, canonical ("¬p ∨ ¬q"); "" when inferred
-	par:      int, // moves in a shortest solution when the goal is authored; 0 otherwise
+	par:      int, // moves in a shortest solution
 	rating:   int,
 	brief:    string, // "Preserve equivalence. …"
 }
@@ -101,10 +104,13 @@ Puzzle :: struct {
 // until puzzle data moves out of code.
 PUZZLES := [?]Puzzle {
 	// ---- ALGEBRA ----
+	// Pars come from the solver over the moves the screen offers, and were
+	// cross-checked with an independent search over the tiles' move lists.
 	{
 		title = "THE ART OF ISOLATION",
 		category = .Algebra,
 		start = "3/2(x − 4) + 8 = 2x + 17",
+		par = 5,
 		rating = 2,
 		brief = "Preserve equivalence. Transform the formula into its final form.",
 	},
@@ -112,6 +118,7 @@ PUZZLES := [?]Puzzle {
 		title = "FIRST BALANCE",
 		category = .Algebra,
 		start = "x + 7 = 12",
+		par = 1,
 		rating = 1,
 		brief = "Preserve equivalence. What you do to one side, do to the other.",
 	},
@@ -120,6 +127,7 @@ PUZZLES := [?]Puzzle {
 		title    = "CLEAR THE COEFFICIENT",
 		category = .Algebra,
 		start    = "5(x − 1) + 3 = 2x + 16",
+		par      = 5,
 		rating   = 2,
 		brief    = "Preserve equivalence. Divide away what binds the unknown.",
 	},
@@ -127,6 +135,7 @@ PUZZLES := [?]Puzzle {
 		title = "UNKNOWNS ON BOTH SIDES",
 		category = .Algebra,
 		start = "4x − 3 = 2x + 9",
+		par = 3,
 		rating = 2,
 		brief = "Preserve equivalence. Gather the unknown on one side.",
 	},
@@ -135,6 +144,7 @@ PUZZLES := [?]Puzzle {
 		title    = "FLIP THE SIGN",
 		category = .Algebra,
 		start    = "3(2 − x) + 2x = 11",
+		par      = 4,
 		rating   = 2,
 		brief    = "Preserve equivalence. A negative unknown is not yet free.",
 	},
@@ -142,6 +152,7 @@ PUZZLES := [?]Puzzle {
 		title = "THE NEGATIVE DIVISOR",
 		category = .Algebra,
 		start = "2(x + 3) = 5x − 6",
+		par = 4,
 		rating = 3,
 		brief = "Preserve equivalence. Even a negative coefficient can be divided away.",
 	},
@@ -150,6 +161,7 @@ PUZZLES := [?]Puzzle {
 		title = "ORDER OF OPERATIONS",
 		category = .Arithmetic,
 		start = "2 + 3 × 4",
+		par = 2,
 		rating = 1,
 		brief = "Products bind tighter than sums.",
 	},
@@ -157,6 +169,7 @@ PUZZLES := [?]Puzzle {
 		title = "TWO PRODUCTS",
 		category = .Arithmetic,
 		start = "3 × 4 − 2 × 5",
+		par = 3,
 		rating = 1,
 		brief = "Evaluate every product before you subtract.",
 	},
@@ -164,6 +177,7 @@ PUZZLES := [?]Puzzle {
 		title = "OPEN THE BRACKETS",
 		category = .Arithmetic,
 		start = "3(4 − 1) + 2",
+		par = 2,
 		rating = 2,
 		brief = "A multiplier reaches every term inside its brackets.",
 	},
@@ -171,6 +185,7 @@ PUZZLES := [?]Puzzle {
 		title = "COMMON GROUND",
 		category = .Arithmetic,
 		start = "1/2 + 3/4",
+		par = 1,
 		rating = 2,
 		brief = "Fractions combine exactly.",
 	},
@@ -178,6 +193,7 @@ PUZZLES := [?]Puzzle {
 		title = "HALF MEASURES",
 		category = .Arithmetic,
 		start = "6 − 2 × 1/2",
+		par = 2,
 		rating = 3,
 		brief = "A product with a fraction is still a product.",
 	},
@@ -253,14 +269,18 @@ FIRST_PUZZLE: Puzzle = PUZZLES[0]
 
 // Parses a start formula in the given form (equation or expression). A
 // .Formula start is boolean logic, not algebra: always .Unexpected_Character.
-parse_start :: proc(text: string, form: Goal_Form) -> (Equation, Parse_Error) {
+parse_start :: proc(text: string, form: Goal_Form) -> (algebra.Equation, algebra.Parse_Error) {
 	if form == .Formula { return {}, .Unexpected_Character }
-	if form == .Expression { return parse_expression(text) }
-	return parse_equation(text)
+	if form == .Expression { return algebra.parse_expression(text) }
+	return algebra.parse_equation(text)
 }
 
+// The longest solution an ALGEBRA or ARITHMETIC puzzle may need: every
+// shipped puzzle is solvable within it (the bound its par and hints search).
+ALGEBRA_MAX_MOVES :: 12
+
 // Parses the start formula in its category's form.
-parse_puzzle_start :: proc(puzzle: Puzzle) -> (Equation, Parse_Error) {
+parse_puzzle_start :: proc(puzzle: Puzzle) -> (algebra.Equation, algebra.Parse_Error) {
 	return parse_start(puzzle.start, CATEGORIES[puzzle.category].goal_form)
 }
 
@@ -271,13 +291,13 @@ puzzle_goal :: proc(puzzle: Puzzle, buf: []u8) -> string {
 	if goal_is_authored(puzzle.category) { return puzzle.goal }
 	start, err := parse_puzzle_start(puzzle)
 	if err != .None { return "" }
-	target, ok := infer_target(start)
+	target, ok := algebra.infer_target(start)
 	if !ok { return "" }
-	return format_equation(target, buf)
+	return algebra.format_equation(target, buf)
 }
 
-// Whether the category's puzzles author their goal and par (the .Formula
-// form) instead of having the engine infer it.
+// Whether the category's puzzles author their goal (the .Formula form)
+// instead of having the engine infer it. Every puzzle states its par.
 goal_is_authored :: proc(category: Category) -> bool {
 	return CATEGORIES[category].goal_form == .Formula
 }

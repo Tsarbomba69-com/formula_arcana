@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../core"
 import "../shared"
 
@@ -94,13 +95,13 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 
 	// Add interactive nodes in drawing order. Rectangles are in design units;
 	// the painter reads these same rectangles and scales them for the renderer.
-	for i in 0 ..< min(s.workspace.moves.count, MAX_MOVES) {
+	for i in 0 ..< min(s.workspace.moves.count, algebra.MAX_MOVES) {
 		node := core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Move_Card)})
 		s.move_nodes[i] = node
 		s.move_node_count += 1
 	}
-	s.tokens = tokenize(workspace_current(&s.workspace))
-	for i in 0 ..< min(s.tokens.count, MAX_TOKENS) {
+	s.tokens = algebra.tokenize(workspace_current(&s.workspace))
+	for i in 0 ..< min(s.tokens.count, algebra.MAX_TOKENS) {
 		node := core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Term_Tile)})
 		s.tile_nodes[i] = node
 		s.tile_node_count += 1
@@ -111,6 +112,7 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	s.undo_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Undo)})
 	s.restart_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Restart)})
 	s.pause_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Pause)})
+	s.hint_node = core.ui_add(&s.tree, core.Button{action = int(Gameplay_Action.Hint)})
 	for category in Category {
 		s.tab_nodes[category] = core.ui_add(
 			&s.tree,
@@ -144,6 +146,7 @@ layout_gameplay :: proc(s: ^Gameplay_State, ctx: ^Context) {
 	s.tree.nodes[s.undo_node].rect = gp_rect_undo(s.origin_x)
 	s.tree.nodes[s.restart_node].rect = gp_rect_restart(s.origin_x)
 	s.tree.nodes[s.pause_node].rect = gp_rect_pause(s.origin_x)
+	s.tree.nodes[s.hint_node].rect = gp_rect_hint(s.origin_x)
 	tabs := gp_tab_rects(s.origin_x)
 	for category in Category {
 		s.tree.nodes[s.tab_nodes[category]].rect = tabs[category]
@@ -415,6 +418,30 @@ gp_rect_target :: proc(ox: f32) -> shared.Rect {
 		GP_GOAL_CARD_W,
 		GP_GOAL_CARD_H,
 	}
+}
+
+// HINT sits in the goal panel's right-hand column, under the goal card and as
+// wide as it, clear of the completion rule on the left (as on the LOGIC
+// screen).
+gp_rect_hint :: proc(ox: f32) -> shared.Rect {
+	p := gp_rect_goal(ox)
+	t := gp_rect_target(ox)
+	return {t.x, p.y + GP_HINT_BUTTON_TOP_INSET, t.w, GP_HINT_BUTTON_H}
+}
+
+GP_HINT_BUTTON_TOP_INSET :: f32(140)
+GP_HINT_BUTTON_H :: f32(34)
+
+// Scrolls a moves panel (`scroll`, its scroll offset) so that card `index`
+// of `count` is in view. Nothing when the index is out of range.
+gp_reveal_card :: proc(scroll: ^f32, ox: f32, index, count: int) {
+	if index < 0 || index >= count { return }
+	card := gp_move_card_rect(ox, index, count) // unscrolled
+	view := gp_moves_view_rect(ox)
+	if card.y + card.h - scroll^ > view.y + view.h {
+		scroll^ = card.y + card.h - (view.y + view.h)
+	}
+	if card.y - scroll^ < view.y { scroll^ = max(card.y - view.y, 0) }
 }
 
 gp_rect_undo :: proc(ox: f32) -> shared.Rect {

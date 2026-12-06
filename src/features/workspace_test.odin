@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "core:testing"
 
 @(private = "file")
@@ -11,22 +12,22 @@ open :: proc(t: ^testing.T, loc := #caller_location) -> Workspace {
 
 @(private = "file")
 current_is :: proc(t: ^testing.T, w: ^Workspace, want: string, loc := #caller_location) {
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(workspace_current(w), buf[:]), want, loc)
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(t, algebra.format_equation(workspace_current(w), buf[:]), want, loc)
 }
 
 @(private = "file")
 entry_label :: proc(w: ^Workspace, index: int, note: bool) -> string {
-	if note { return label_str(&w.entries[index].note) }
-	return label_str(&w.entries[index].title)
+	if note { return algebra.label_str(&w.entries[index].note) }
+	return algebra.label_str(&w.entries[index].title)
 }
 
 // Plays the reference path: Distribute 3 → Combine constants (the screenshot state).
 @(private = "file")
 reach_reference_state :: proc(t: ^testing.T, w: ^Workspace) {
-	workspace_toggle_term(w, tokenize(workspace_current(w)).items[0].term)
+	workspace_toggle_term(w, algebra.tokenize(workspace_current(w)).items[0].term)
 	testing.expect(t, workspace_apply(w), "Distribute 3 should apply")
-	workspace_toggle_term(w, tokenize(workspace_current(w)).items[3].term)
+	workspace_toggle_term(w, algebra.tokenize(workspace_current(w)).items[3].term)
 	testing.expect(t, workspace_apply(w), "Combine constants should apply")
 }
 
@@ -100,8 +101,8 @@ given_a_start_when_the_workspace_opens_then_the_target_is_inferred_by_the_engine
 	t: ^testing.T,
 ) {
 	w := open(t)
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(w.target, buf[:]), "x = 21")
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(t, algebra.format_equation(w.target, buf[:]), "x = 21")
 }
 
 // ============================================================================
@@ -113,7 +114,7 @@ given_the_start_when_distribute_is_applied_then_history_gains_a_distribute_entry
 	t: ^testing.T,
 ) {
 	w := open(t)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[0].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[0].term)
 
 	testing.expect(t, workspace_apply(&w), "apply should succeed")
 
@@ -155,16 +156,16 @@ given_the_reference_state_when_a_move_is_selected_then_the_preview_changes_but_h
 ) {
 	w := open(t)
 	reach_reference_state(t, &w)
-	buf: [LABEL_CAP * 2]u8
+	buf: [algebra.LABEL_CAP * 2]u8
 
 	preview, ok := workspace_preview(&w)
 	testing.expect(t, ok, "a move is selected")
-	testing.expect_value(t, format_equation(preview, buf[:]), "x − 4 = 17")
+	testing.expect_value(t, algebra.format_equation(preview, buf[:]), "x − 4 = 17")
 
 	testing.expect(t, workspace_select_move(&w, 1), "Add 4 exists")
 	preview, ok = workspace_preview(&w)
 	testing.expect(t, ok, "a move is selected")
-	testing.expect_value(t, format_equation(preview, buf[:]), "3x = 2x + 21")
+	testing.expect_value(t, algebra.format_equation(preview, buf[:]), "3x = 2x + 21")
 
 	testing.expect_value(t, workspace_step(&w), 2)
 	testing.expect_value(t, w.entry_count, 3)
@@ -210,7 +211,7 @@ given_the_reference_state_when_a_term_is_toggled_then_moves_narrow_and_toggling_
 ) {
 	w := open(t)
 	reach_reference_state(t, &w)
-	four := tokenize(workspace_current(&w)).items[3].term
+	four := algebra.tokenize(workspace_current(&w)).items[3].term
 
 	workspace_toggle_term(&w, four)
 	testing.expect_value(t, w.moves.count, 1)
@@ -227,7 +228,7 @@ given_a_term_is_selected_when_a_move_is_applied_then_scope_returns_to_the_whole_
 ) {
 	w := open(t)
 	reach_reference_state(t, &w)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[3].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[3].term)
 
 	testing.expect(t, workspace_apply(&w), "Add 4 applies")
 
@@ -292,11 +293,11 @@ given_the_reference_state_when_subtract_2x_then_add_4_are_applied_then_x_equals_
 	w := open(t)
 	reach_reference_state(t, &w)
 
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[5].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[5].term)
 	testing.expect(t, workspace_apply(&w), "Subtract 2x (recommended, selected by default)")
 	current_is(t, &w, "x − 4 = 17")
 	testing.expect(t, !workspace_solved(&w), "not solved yet")
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[2].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[2].term)
 	testing.expect(t, workspace_apply(&w), "Add 4")
 
 	current_is(t, &w, "x = 21")
@@ -309,9 +310,9 @@ given_the_reference_state_when_subtract_2x_then_add_4_are_applied_then_x_equals_
 given_a_solved_workspace_when_apply_is_requested_then_it_is_rejected :: proc(t: ^testing.T) {
 	w := open(t)
 	reach_reference_state(t, &w)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[5].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[5].term)
 	_ = workspace_apply(&w)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[2].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[2].term)
 	_ = workspace_apply(&w)
 
 	testing.expect(t, !workspace_apply(&w), "nothing left to apply")
@@ -322,9 +323,9 @@ given_a_solved_workspace_when_apply_is_requested_then_it_is_rejected :: proc(t: 
 given_a_solved_workspace_when_undo_is_requested_then_it_is_playable_again :: proc(t: ^testing.T) {
 	w := open(t)
 	reach_reference_state(t, &w)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[5].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[5].term)
 	_ = workspace_apply(&w)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[2].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[2].term)
 	_ = workspace_apply(&w)
 
 	testing.expect(t, workspace_undo(&w), "undo from a solved state")
@@ -353,11 +354,11 @@ puzzle_titled :: proc(t: ^testing.T, title: string, loc := #caller_location) -> 
 play_by_term_selection :: proc(t: ^testing.T, w: ^Workspace, loc := #caller_location) {
 	for _ in 0 ..< MAX_HISTORY {
 		if workspace_solved(w) { return }
-		tokens := tokenize(workspace_current(w))
+		tokens := algebra.tokenize(workspace_current(w))
 		applied := false
 		for i in 0 ..< tokens.count {
 			term := tokens.items[i].term
-			if term == NO_EXPR { continue }
+			if term == algebra.NO_EXPR { continue }
 			workspace_toggle_term(w, term)
 			if w.moves.count > 0 && workspace_apply(w) {
 				applied = true
@@ -367,12 +368,12 @@ play_by_term_selection :: proc(t: ^testing.T, w: ^Workspace, loc := #caller_loca
 		}
 		if !applied { break }
 	}
-	buf: [LABEL_CAP * 2]u8
+	buf: [algebra.LABEL_CAP * 2]u8
 	testing.expectf(
 		t,
 		workspace_solved(w),
 		"stuck at %q",
-		format_equation(workspace_current(w), buf[:]),
+		algebra.format_equation(workspace_current(w), buf[:]),
 		loc = loc,
 	)
 }
@@ -396,14 +397,14 @@ expect_puzzle_ends_with :: proc(
 	last := w.entry_count - 1
 	testing.expect(t, last >= 1, "at least one move", loc = loc)
 	if last < 1 { return }
-	buf: [LABEL_CAP * 2]u8
+	buf: [algebra.LABEL_CAP * 2]u8
 	testing.expect_value(
 		t,
-		format_equation(w.entries[last - 1].equation, buf[:]),
+		algebra.format_equation(w.entries[last - 1].equation, buf[:]),
 		before_last,
 		loc,
 	)
-	testing.expect_value(t, label_str(&w.entries[last].title), last_move, loc)
+	testing.expect_value(t, algebra.label_str(&w.entries[last].title), last_move, loc)
 }
 
 @(test)
@@ -449,7 +450,7 @@ given_a_move_is_applied_when_history_is_inspected_then_the_entry_remembers_that_
 	t: ^testing.T,
 ) {
 	w := open(t)
-	workspace_toggle_term(&w, tokenize(workspace_current(&w)).items[0].term)
+	workspace_toggle_term(&w, algebra.tokenize(workspace_current(&w)).items[0].term)
 	move := w.moves.items[w.selected_move]
 
 	testing.expect(t, workspace_apply(&w), "Distribute 3 should apply")
@@ -473,8 +474,8 @@ given_an_arithmetic_start_when_the_workspace_opens_then_the_target_is_a_single_n
 ) {
 	w, err := workspace_init("2 + 3 × 4", .Expression)
 	testing.expect_value(t, err, Workspace_Error.None)
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(w.target, buf[:]), "14")
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(t, algebra.format_equation(w.target, buf[:]), "14")
 	testing.expect(t, !workspace_solved(&w), "2 + 3 × 4 is not yet a number")
 }
 
@@ -524,10 +525,10 @@ given_every_catalog_puzzle_when_its_goal_is_read_then_the_engine_infers_one :: p
 	t: ^testing.T,
 ) {
 	for puzzle in PUZZLES {
-		buf: [LABEL_CAP]u8
+		buf: [algebra.LABEL_CAP]u8
 		testing.expectf(t, puzzle_goal(puzzle, buf[:]) != "", "%q: no goal", puzzle.title)
 	}
-	buf: [LABEL_CAP]u8
+	buf: [algebra.LABEL_CAP]u8
 	first, _ := first_puzzle_in(.Arithmetic)
 	testing.expect_value(t, puzzle_goal(PUZZLES[first], buf[:]), "14")
 }
@@ -540,7 +541,7 @@ given_every_catalog_puzzle_when_its_goal_is_read_then_the_engine_infers_one :: p
 
 @(test)
 given_a_logic_puzzle_when_its_goal_is_read_then_the_authored_goal_is_given :: proc(t: ^testing.T) {
-	buf: [LABEL_CAP]u8
+	buf: [algebra.LABEL_CAP]u8
 	mirror := Puzzle {
 		title    = "MIRROR",
 		category = .Logic,
@@ -594,8 +595,8 @@ given_each_catalog_puzzle_when_its_goal_is_checked_then_only_logic_authors_one :
 		} else {
 			testing.expectf(
 				t,
-				puzzle.goal == "" && puzzle.par == 0,
-				"%s: the goal is inferred",
+				puzzle.goal == "" && puzzle.par > 0,
+				"%s: the goal is inferred, the par stated",
 				puzzle.title,
 			)
 		}
@@ -617,14 +618,14 @@ given_the_logic_category_when_its_copy_is_read_then_it_explains_how_to_win :: pr
 given_every_move_kind_when_its_category_is_read_then_numbers_are_arithmetic_and_balance_is_algebra :: proc(
 	t: ^testing.T,
 ) {
-	arithmetic := [?]Move_Kind {
+	arithmetic := [?]algebra.Move_Kind {
 		.Multiply_Constants,
 		.Combine_Constants,
 		.Distribute,
 		.Commute,
 		.Associate,
 	}
-	algebra := [?]Move_Kind {
+	algebra := [?]algebra.Move_Kind {
 		.Combine_Like_Terms,
 		.Add_To_Both,
 		.Subtract_From_Both,
@@ -651,4 +652,338 @@ given_the_reference_state_when_counted_by_category_then_the_filter_lists_exactly
 
 	workspace_set_filter(&w, nil)
 	testing.expect_value(t, w.moves.count, 3)
+}
+
+// ============================================================================
+// Feature: every shipped puzzle with an inferred goal can be finished
+//   Rule: the solver reaches each ALGEBRA and ARITHMETIC puzzle's target in
+//         at most ALGEBRA_MAX_MOVES player moves.
+// ============================================================================
+
+@(test)
+given_each_inferred_goal_puzzle_when_solved_then_its_target_is_reached_within_the_move_cap :: proc(
+	t: ^testing.T,
+) {
+	checked := 0
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		start, err := parse_puzzle_start(puzzle)
+		if !testing.expectf(t, err == .None, "%s: %v", puzzle.title, err) { return }
+		target, ok := algebra.infer_target(start)
+		if !testing.expectf(t, ok, "%s: no target", puzzle.title) { return }
+		s := algebra.solve(start, target, ALGEBRA_MAX_MOVES)
+		if !testing.expectf(
+			t,
+			s.status == .Solved,
+			"%s: %v after %d states",
+			puzzle.title,
+			s.status,
+			s.states,
+		) {
+			return
+		}
+		testing.expectf(t, s.count > 0, "%s: already solved at the start", puzzle.title)
+		checked += 1
+	}
+	testing.expectf(t, checked >= 11, "only %d puzzles checked", checked)
+}
+
+// ---- par and hints -----------------------------------------------------------
+
+@(private = "file")
+open_puzzle :: proc(t: ^testing.T, puzzle: Puzzle, loc := #caller_location) -> (Workspace, bool) {
+	w, err := workspace_init(puzzle.start, CATEGORIES[puzzle.category].goal_form, puzzle.par)
+	ok := testing.expectf(t, err == .None, "%s: %v", puzzle.title, err, loc = loc)
+	return w, ok
+}
+
+@(private = "file")
+lists_move :: proc(list: algebra.Move_List, m: algebra.Move) -> bool {
+	list := list
+	for c in list.items[:list.count] {
+		if c == m { return true }
+	}
+	return false
+}
+
+// Moves left to the target from the current formula (-1: none in the cap).
+@(private = "file")
+moves_left :: proc(w: ^Workspace) -> int {
+	s := algebra.solve(workspace_current(w), w.target, ALGEBRA_MAX_MOVES)
+	return s.status == .Solved ? s.count : -1
+}
+
+// ============================================================================
+// Feature: par
+//   Rule: every inferred-goal puzzle's par is its shortest solution over the
+//         moves the screen offers; the workspace keeps it.
+// ============================================================================
+
+@(test)
+given_each_inferred_goal_puzzle_when_solved_then_its_par_is_the_shortest_solution :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		w, ok := open_puzzle(t, puzzle)
+		if !ok { return }
+		left := moves_left(&w)
+		if !testing.expectf(
+			t,
+			puzzle.par > 0 && puzzle.par == left,
+			"%s: par %d, the shortest solution takes %d",
+			puzzle.title,
+			puzzle.par,
+			left,
+		) {
+			return
+		}
+	}
+}
+
+@(test)
+given_a_par_when_the_workspace_opens_then_it_is_kept_through_restart :: proc(t: ^testing.T) {
+	w, err := workspace_init(START, .Equation, 4)
+	if !testing.expect_value(t, err, Workspace_Error.None) { return }
+	testing.expect_value(t, w.par, 4)
+	_ = workspace_take_hint(&w)
+	_ = workspace_apply(&w)
+	workspace_restart(&w)
+	testing.expect_value(t, w.par, 4)
+}
+
+// ============================================================================
+// Feature: hints
+//   Rule: a hint is the next move of a shortest solution and the first tile
+//         that lists it; taking it selects both without applying anything.
+// ============================================================================
+
+@(test)
+given_the_start_when_a_hint_is_asked_then_its_first_tile_lists_it_and_it_saves_a_move :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		w, ok := open_puzzle(t, puzzle)
+		if !ok { return }
+		before := moves_left(&w)
+		hint, tile, has := workspace_hint(&w)
+		if !testing.expectf(t, has, "%s: the start has a hint", puzzle.title) { return }
+		current := workspace_current(&w)
+		if !testing.expectf(
+			t,
+			lists_move(algebra.tile_moves(current, tile), hint),
+			"%s: tile %d does not list the hint %v",
+			puzzle.title,
+			tile,
+			hint.kind,
+		) {
+			return
+		}
+		for earlier in 0 ..< max(tile, 0) {
+			if !testing.expectf(
+				t,
+				!lists_move(algebra.tile_moves(current, earlier), hint),
+				"%s: tile %d lists the hint before tile %d",
+				puzzle.title,
+				earlier,
+				tile,
+			) {
+				return
+			}
+		}
+		after, applied := algebra.apply_move(current, hint)
+		if !testing.expectf(t, applied, "%s: the hint does not apply", puzzle.title) { return }
+		rest := algebra.solve(after, w.target, ALGEBRA_MAX_MOVES)
+		if !testing.expectf(
+			t,
+			rest.status == .Solved && rest.count == before - 1,
+			"%s: after the hint %d moves are left, want %d",
+			puzzle.title,
+			rest.count,
+			before - 1,
+		) {
+			return
+		}
+	}
+}
+
+@(test)
+given_a_hint_when_taken_then_its_tile_and_move_are_selected_but_nothing_is_applied :: proc(
+	t: ^testing.T,
+) {
+	w := open(t)
+	hint, tile, has := workspace_hint(&w)
+	if !testing.expect(t, has, "the start has a hint") { return }
+	if !testing.expect(t, workspace_take_hint(&w), "the hint is taken") { return }
+
+	testing.expect_value(t, workspace_step(&w), 0)
+	token := algebra.tokenize(workspace_current(&w)).items[tile]
+	if token.term != algebra.NO_EXPR {
+		testing.expect_value(t, w.selection, Maybe(algebra.Expr_Id)(token.term))
+		testing.expect_value(t, w.selected_op, -1)
+	} else {
+		testing.expect_value(t, w.selected_op, tile)
+		testing.expect(t, w.selection == nil, "no term selected")
+	}
+	if !testing.expect(t, w.selected_move < w.moves.count, "a move is chosen") { return }
+	testing.expect_value(t, w.moves.items[w.selected_move], hint)
+
+	want, _ := algebra.apply_move(workspace_current(&w), hint)
+	if !testing.expect(t, workspace_apply(&w), "the hinted move applies") { return }
+	testing.expect_value(t, workspace_step(&w), 1)
+	testing.expect(t, workspace_current(&w) == want, "the hinted move was applied")
+}
+
+@(test)
+given_a_filter_hiding_the_hint_when_it_is_taken_then_the_filter_is_cleared :: proc(t: ^testing.T) {
+	w := open(t)
+	hint, _, has := workspace_hint(&w)
+	if !testing.expect(t, has, "the start has a hint") { return }
+	own := move_category(hint.kind)
+	other := own == .Algebra ? Category.Arithmetic : Category.Algebra
+
+	workspace_set_filter(&w, other)
+	if !testing.expect(t, workspace_take_hint(&w), "the hint is taken") { return }
+	testing.expect(t, w.filter == nil, "the hiding filter is cleared")
+	testing.expect_value(t, w.moves.items[w.selected_move], hint)
+
+	w = open(t)
+	workspace_set_filter(&w, own)
+	if !testing.expect(t, workspace_take_hint(&w), "the hint is taken") { return }
+	testing.expect_value(t, w.filter, Maybe(Category)(own)) // it shows the hint: kept
+}
+
+@(test)
+given_a_solved_workspace_when_a_hint_is_asked_then_there_is_none_and_nothing_changes :: proc(
+	t: ^testing.T,
+) {
+	w, err := workspace_init("x + 7 = 12")
+	if !testing.expect_value(t, err, Workspace_Error.None) { return }
+	if !testing.expect(t, workspace_take_hint(&w) && workspace_apply(&w), "one hint solves it") {
+		return
+	}
+	if !testing.expect(t, workspace_solved(&w), "solved") { return }
+	_, _, has := workspace_hint(&w)
+	testing.expect(t, !has, "no hint once solved")
+	step := workspace_step(&w)
+	testing.expect(t, !workspace_take_hint(&w), "nothing to take")
+	testing.expect_value(t, workspace_step(&w), step)
+}
+
+@(test)
+given_a_player_off_the_shortest_path_when_a_hint_is_taken_then_it_leads_back :: proc(
+	t: ^testing.T,
+) {
+	// From every move a player can make at the start, the hint still saves a move.
+	w := open(t)
+	start := workspace_current(&w)
+	hint, _, _ := workspace_hint(&w)
+	moves := algebra.player_moves(start)
+	tried := 0
+	for m in moves.items[:moves.count] {
+		if m == hint { continue }
+		after, ok := algebra.apply_move(start, m)
+		if !ok { continue }
+		off := Workspace {
+			start  = after,
+			target = w.target,
+		}
+		workspace_restart(&off)
+		left := moves_left(&off)
+		if left <= 0 { continue }
+		if !testing.expect(t, workspace_take_hint(&off) && workspace_apply(&off), "hint applies") {
+			return
+		}
+		if !testing.expectf(
+			t,
+			moves_left(&off) == left - 1,
+			"after %v the hint saves no move",
+			m.kind,
+		) {
+			return
+		}
+		tried += 1
+	}
+	testing.expect(t, tried > 0, "some move leaves the shortest path")
+}
+
+@(test)
+given_each_inferred_goal_puzzle_when_played_by_hints_then_it_is_solved_at_par :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		w, ok := open_puzzle(t, puzzle)
+		if !ok { return }
+		for _ in 0 ..< puzzle.par {
+			if !workspace_take_hint(&w) || !workspace_apply(&w) { break }
+		}
+		if !testing.expectf(
+			t,
+			workspace_solved(&w) && workspace_step(&w) == puzzle.par,
+			"%s: %d moves by hints, solved %v, par %d",
+			puzzle.title,
+			workspace_step(&w),
+			workspace_solved(&w),
+			puzzle.par,
+		) {
+			return
+		}
+	}
+}
+
+// ============================================================================
+// Feature: the solver plays by the screen's rules
+//   Rule: selecting a tile lists exactly algebra.tile_moves, so the moves the
+//         solver searches are the ones a player can make.
+// ============================================================================
+
+@(test)
+given_each_puzzle_start_when_a_tile_is_selected_then_its_moves_are_the_engines_tile_moves :: proc(
+	t: ^testing.T,
+) {
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		base, ok := open_puzzle(t, puzzle)
+		if !ok { return }
+		current := workspace_current(&base)
+		tokens := algebra.tokenize(current)
+		for i in 0 ..< tokens.count {
+			token := tokens.items[i]
+			w := base
+			switch {
+			case token.term != algebra.NO_EXPR: workspace_toggle_term(&w, token.term)
+			case token.kind == .Operator: workspace_toggle_op(&w, i)
+			case: continue
+			}
+			want := algebra.tile_moves(current, i)
+			if !testing.expectf(
+				t,
+				w.moves == want,
+				"%s: tile %d lists %d moves, tile_moves %d",
+				puzzle.title,
+				i,
+				w.moves.count,
+				want.count,
+			) {
+				return
+			}
+		}
+	}
+}
+
+@(test)
+given_a_puzzle_where_the_recommender_is_not_shortest_when_played_by_hints_then_hints_take_the_shortest_path :: proc(
+	t: ^testing.T,
+) {
+	// The recommender combines the constants after distributing (5 moves);
+	// hints subtract 2x instead, and then 1 from both sides (4 moves).
+	w, err := workspace_init("2(x + 1) + 1 = 3x + 1")
+	if !testing.expect_value(t, err, Workspace_Error.None) { return }
+	for _ in 0 ..< 4 {
+		if !workspace_take_hint(&w) || !workspace_apply(&w) { break }
+	}
+	testing.expect(t, workspace_solved(&w), "solved by hints")
+	testing.expect_value(t, workspace_step(&w), 4)
 }

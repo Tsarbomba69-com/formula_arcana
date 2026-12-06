@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../core"
 import "../logic"
 import "../shared"
@@ -344,7 +345,7 @@ lg_draw_animation :: proc(v: ^Gp_View, s: ^Logic_Gameplay_State, box: shared.Rec
 	if rewinding {
 		gp_draw_rewind_overlay_at(v, box, time, a.duration, a.caption, s.fonts.mono)
 	} else {
-		buf: [LABEL_CAP]u8
+		buf: [algebra.LABEL_CAP]u8
 		banner := gp_ascii_upper(a.caption, buf[:])
 		gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
 	}

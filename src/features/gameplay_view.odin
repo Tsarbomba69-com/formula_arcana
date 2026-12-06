@@ -1,5 +1,6 @@
 package features
 
+import "../algebra"
 import "../core"
 import "../shared"
 import "core:fmt"
@@ -219,7 +220,7 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 	x := p.x + 22
 	gp_text(v, "VALID TRANSFORMATIONS", x, p.y + 33, 17, GP_TEXT, s.fonts.display)
 	buf: [64]u8
-	is_expr := w.entry_count > 0 && is_expression(workspace_current(w))
+	is_expr := w.entry_count > 0 && algebra.is_expression(workspace_current(w))
 	subtitle := format_valid_moves(w.moves.count, w.selection != nil, buf[:], is_expr)
 	filtered_buf: [96]u8
 	if filter, ok := w.filter.?; ok {
@@ -244,7 +245,7 @@ gp_draw_moves_panel :: proc(v: ^Gp_View) {
 	gp_text(v, GP_FOOTNOTE, x, p.y + p.h - 39, footnote_size, GP_MUTED, s.fonts.ui)
 }
 
-gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
+gp_draw_move_card :: proc(v: ^Gp_View, eq: ^algebra.Equation, index: int) {
 	s := v.s
 	w := &s.workspace
 	node := s.move_nodes[index]
@@ -266,7 +267,7 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 	}
 	gp_box(v, box, fill, border, thickness)
 
-	view := describe_move(eq^, w.moves.items[index])
+	view := algebra.describe_move(eq^, w.moves.items[index])
 	compact := r.h < 110
 	x := r.x + 16
 	tag_y := r.y + (compact ? 14 : 16)
@@ -293,7 +294,7 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 	gp_outline(v, chip, 1, category_color)
 	gp_text(v, category, chip.x + chip.w / 2, title_y, 11, category_color, s.fonts.mono, .Center)
 
-	title := label_str(&view.title)
+	title := algebra.label_str(&view.title)
 	title_w := chip.x - x - 8
 	gp_text(
 		v,
@@ -305,11 +306,11 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 		s.fonts.ui,
 	)
 	// Rules use the UI font: the math font has no → glyph.
-	rule := label_str(&view.rule)
+	rule := algebra.label_str(&view.rule)
 	gp_text(v, rule, x, rule_y, gp_fit(v, rule, 13, text_w, 10, s.fonts.ui), GP_AMBER, s.fonts.ui)
 	last_y := rule_y
 	if view.rule_2.len > 0 {
-		rule_2 := label_str(&view.rule_2)
+		rule_2 := algebra.label_str(&view.rule_2)
 		last_y += 18
 		gp_text(
 			v,
@@ -322,7 +323,7 @@ gp_draw_move_card :: proc(v: ^Gp_View, eq: ^Equation, index: int) {
 		)
 	}
 	if !compact {
-		hint := label_str(&view.hint)
+		hint := algebra.label_str(&view.hint)
 		gp_text(
 			v,
 			hint,
@@ -349,10 +350,18 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	solved := w.entry_count > 0 && workspace_solved(w)
 
 	gp_text(v, "CURRENT FORMULA", x, p.y + 30, 13, GP_TEAL, s.fonts.mono)
+	// "STEP 02   PAR 4", PAR at the right edge (as on the LOGIC screen).
+	step_right := p.x + p.w - 55
+	if w.par > 0 {
+		par_buf: [32]u8
+		par := fmt.bprintf(par_buf[:], "PAR %d", w.par)
+		gp_text(v, par, step_right, p.y + 30, 13, GP_AMBER, s.fonts.mono, .End)
+		step_right -= gp_measure(v, par, 13, s.fonts.mono) + 18
+	}
 	gp_text(
 		v,
 		format_step(workspace_step(w), buf[:]),
-		p.x + p.w - 55,
+		step_right,
 		p.y + 30,
 		13,
 		GP_MUTED,
@@ -367,7 +376,7 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 		hint = fmt.bprintf(
 			hint_buf[:],
 			"Selected operation: %s · click again to clear",
-			label_str(&token.text),
+			algebra.label_str(&token.text),
 		)
 	}
 	gp_text(v, hint, x, p.y + 56, 15, GP_TEXT, s.fonts.ui)
@@ -393,7 +402,7 @@ gp_draw_formula_panel :: proc(v: ^Gp_View) {
 	gp_text(v, "+", p.x + 284, ly, 15, GP_OP_TEXT, s.fonts.math, .Center)
 	gp_text(v, "Operator", p.x + 304, ly, 14, GP_MUTED, s.fonts.ui)
 	scope :=
-		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : (is_expression(workspace_current(w)) ? "SCOPE: EXPRESSION" : "SCOPE: EQUATION"))
+		s.selection.kind == .Term ? "SCOPE: TERM" : (s.selection.kind == .Operator ? "SCOPE: OPERATION" : (algebra.is_expression(workspace_current(w)) ? "SCOPE: EXPRESSION" : "SCOPE: EQUATION"))
 	gp_text(v, scope, p.x + 634, ly, 12, GP_TEAL, s.fonts.mono, .End)
 	gp_hline(v, x, p.y + 261, p.w - 48, GP_DIVIDER)
 
@@ -410,7 +419,7 @@ gp_formula_font_size :: proc(box: shared.Rect, count: int) -> f32 {
 
 gp_draw_formula_token :: proc(
 	v: ^Gp_View,
-	token: Token,
+	token: algebra.Token,
 	r: shared.Rect,
 	font_size: f32,
 	alpha: u8,
@@ -418,7 +427,7 @@ gp_draw_formula_token :: proc(
 ) {
 	s := v.s
 	tok := token
-	text := label_str(&tok.text)
+	text := algebra.label_str(&tok.text)
 	cx, cy := r.x + r.w / 2, r.y + r.h / 2
 	color, fill, has_tile := gp_token_colors(token.kind)
 	color[3], fill[3] = alpha, alpha
@@ -428,7 +437,7 @@ gp_draw_formula_token :: proc(
 }
 
 // Glyph colour and tile fill per token kind. Variables and parentheses have no tile.
-gp_token_colors :: proc(kind: Token_Kind) -> (glyph, tile: shared.Color, has_tile: bool) {
+gp_token_colors :: proc(kind: algebra.Token_Kind) -> (glyph, tile: shared.Color, has_tile: bool) {
 	switch kind {
 	case .Constant: return GP_AMBER, GP_TILE_CONST, true
 	case .Operator: return GP_OP_TEXT, GP_TILE_OP, true
@@ -445,10 +454,10 @@ gp_draw_tiles :: proc(v: ^Gp_View) {
 		token := &s.tokens.items[i]
 		node := s.tile_nodes[i]
 		r := s.tree.nodes[node].rect
-		text := label_str(&token.text)
+		text := algebra.label_str(&token.text)
 		cx, cy := r.x + r.w / 2, r.y + r.h / 2
 
-		selectable := token.term != NO_EXPR || token.kind == .Operator
+		selectable := token.term != algebra.NO_EXPR || token.kind == .Operator
 		selected :=
 			(s.selection.kind == .Operator && s.selection.token_index == i) ||
 			(s.selection.kind == .Term && token.term == s.selection.term && selectable)
@@ -483,19 +492,20 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 
 	heading, result: string
 	show_note := false
-	view: Move_View
-	rbuf: [LABEL_CAP * 2]u8
+	view: algebra.Move_View
+	rbuf: [algebra.LABEL_CAP * 2]u8
 	enabled := false
 	switch {
 	case w.entry_count == 0: heading = "NO FORMULA"
 	case solved:
 		heading = "TARGET REACHED"
-		result = format_equation(workspace_current(w), rbuf[:])
+		result = algebra.format_equation(workspace_current(w), rbuf[:])
 	case w.moves.count > 0 && w.selected_move < w.moves.count:
 		move := w.moves.items[w.selected_move]
-		view = describe_move(workspace_current(w), move)
-		heading = label_str(&view.heading)
-		if preview, ok := workspace_preview(w); ok { result = format_equation(preview, rbuf[:]) }
+		view = algebra.describe_move(workspace_current(w), move)
+		heading = algebra.label_str(&view.heading)
+		if preview, ok := workspace_preview(w);
+		   ok { result = algebra.format_equation(preview, rbuf[:]) }
 		show_note = true
 		enabled = !s.paused && workspace_has_scope(w)
 	case: heading = "NO VALID MOVE"
@@ -511,12 +521,12 @@ gp_draw_preview :: proc(v: ^Gp_View, p: shared.Rect, solved: bool) {
 	NOTE_GAP :: 18
 	avail := r.x - 16 - x
 	note_w: f32 = 0
-	if show_note { note_w = gp_measure(v, EQUIVALENCE_NOTE, 13, s.fonts.ui) + NOTE_GAP }
+	if show_note { note_w = gp_measure(v, algebra.EQUIVALENCE_NOTE, 13, s.fonts.ui) + NOTE_GAP }
 	result_size := gp_math_fit(v, result, 32, avail - note_w, 16, s.fonts.math)
 	gp_math_text(v, result, x, p.y + 326, result_size, GP_TEAL_SOFT, s.fonts.math)
 	if show_note {
 		note_x := x + gp_math_measure(v, result, result_size, s.fonts.math) + NOTE_GAP
-		gp_text(v, EQUIVALENCE_NOTE, note_x, p.y + 330, 13, GP_MUTED, s.fonts.ui)
+		gp_text(v, algebra.EQUIVALENCE_NOTE, note_x, p.y + 330, 13, GP_MUTED, s.fonts.ui)
 	}
 	fill, border, label := shared.Color{14, 70, 78, 255}, GP_TEAL, GP_TEXT
 	if !enabled {
@@ -568,14 +578,17 @@ gp_draw_goal_panel :: proc(v: ^Gp_View) {
 	t := gp_rect_target(s.origin_x)
 	gp_box(v, t, {8, 44, 40, 255}, solved ? GP_GREEN : GP_TEAL, 1.5)
 	cx := t.x + t.w / 2
-	goal_buf: [LABEL_CAP]u8
-	goal := format_equation(s.workspace.target, goal_buf[:]) // inferred by the engine
+	goal_buf: [algebra.LABEL_CAP]u8
+	goal := algebra.format_equation(s.workspace.target, goal_buf[:]) // inferred by the engine
 	goal_size := gp_math_fit(v, goal, 42, t.w - 24, 20, s.fonts.math)
 	gp_math_text(v, goal, cx, t.y + 47, goal_size, GP_TEAL_SOFT, s.fonts.math, .Center)
 	gp_text(v, "TARGET STATE", cx, t.y + 85, 12, GP_TEAL, s.fonts.mono, .Center)
 
 	gp_text(v, "COMPLETION RULE", x, p.y + 135, 13, GP_TEAL, s.fonts.mono)
 	gp_text(v, category.completion_rule, x, p.y + 159, 14, GP_TEXT, s.fonts.ui)
+
+	hint_enabled := s.workspace.entry_count > 0 && !solved && !s.paused
+	gp_draw_footer_button(v, s.hint_node, GP_HINT_LABEL, hint_enabled)
 }
 
 // ---- Right: history -----------------------------------------------------------------
@@ -646,7 +659,7 @@ gp_draw_history_card :: proc(v: ^Gp_View, index, slot: int) {
 	)
 
 	tx := r.x + 54
-	gp_text(v, label_str(&entry.title), tx, r.y + 21, 14, GP_TEXT, s.fonts.ui)
+	gp_text(v, algebra.label_str(&entry.title), tx, r.y + 21, 14, GP_TEXT, s.fonts.ui)
 	tag := "APPLIED"
 	if index == 0 {
 		tag = "STARTING STATE"
@@ -655,11 +668,11 @@ gp_draw_history_card :: proc(v: ^Gp_View, index, slot: int) {
 	}
 	gp_text(v, tag, tx, r.y + 40, 12, current ? GP_TEAL : GP_MUTED, s.fonts.mono)
 
-	ebuf: [LABEL_CAP * 2]u8
-	text := format_equation(entry.equation, ebuf[:])
+	ebuf: [algebra.LABEL_CAP * 2]u8
+	text := algebra.format_equation(entry.equation, ebuf[:])
 	size := gp_math_fit(v, text, 22, r.w - 28, 12, s.fonts.math)
 	gp_math_text(v, text, r.x + 14, r.y + 62, size, GP_AMBER, s.fonts.math)
-	gp_text(v, label_str(&entry.note), r.x + 14, r.y + 94, 13, GP_MUTED, s.fonts.ui)
+	gp_text(v, algebra.label_str(&entry.note), r.x + 14, r.y + 94, 13, GP_MUTED, s.fonts.ui)
 }
 
 gp_draw_footer_button :: proc(v: ^Gp_View, node: int, label: string, enabled: bool) {

@@ -17,6 +17,7 @@ package bot
 // simulated frame of the state the bot acts on.
 // ============================================================================
 
+import "../algebra"
 import "../core"
 import "../features"
 import "../logic"
@@ -65,7 +66,7 @@ Report :: struct {
 	violations:  [dynamic]Violation,
 	transitions: int, // moves applied and checked
 	states:      int, // distinct formulas checked
-	kinds:       [features.Move_Kind]int, // transitions per move kind
+	kinds:       [algebra.Move_Kind]int, // transitions per move kind
 	rules:       [logic.Rule]int, // LOGIC transitions per law
 }
 
@@ -301,9 +302,9 @@ bot_settle :: proc(s: ^features.Gameplay_State) -> bool {
 // ---- Helpers --------------------------------------------------------------------
 
 @(private = "file")
-bot_text :: proc(eq: features.Equation) -> string {
-	buf: [features.LABEL_CAP * 2]u8
-	return strings.clone(features.format_equation(eq, buf[:]), context.temp_allocator)
+bot_text :: proc(eq: algebra.Equation) -> string {
+	buf: [algebra.LABEL_CAP * 2]u8
+	return strings.clone(algebra.format_equation(eq, buf[:]), context.temp_allocator)
 }
 
 @(private = "file")
@@ -423,7 +424,7 @@ bot_check_state :: proc(run: ^Run, s: ^features.Gameplay_State, path: string) {
 	w := &s.workspace
 	current := features.workspace_current(w)
 	if !features.workspace_solved(w) {
-		all := features.valid_moves(current)
+		all := algebra.valid_moves(current)
 		if all.count == 0 {
 			bot_fail(
 				run,
@@ -481,10 +482,10 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 	move := w.moves.items[w.selected_move]
 	before := features.workspace_current(w)
 	before_text := bot_text(before)
-	action := features.describe_move(before, move).action
-	path := bot_join(parent, features.label_str(&action))
+	action := algebra.describe_move(before, move).action
+	path := bot_join(parent, algebra.label_str(&action))
 	if g_watcher != nil { g_watcher.status.path = path }
-	want, want_ok := features.apply_move(before, move)
+	want, want_ok := algebra.apply_move(before, move)
 	step := features.workspace_step(w)
 	run.report.transitions += 1
 	run.report.kinds[move.kind] += 1
@@ -505,12 +506,12 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 		bot_fail(run, path, .Apply, "result %q, the engine says %q", after_text, bot_text(want))
 	}
 	entry := &w.entries[w.entry_count - 1]
-	if features.label_str(&entry.title) != features.label_str(&action) {
-		bot_fail(run, path, .Apply, "history reads %q", features.label_str(&entry.title))
+	if algebra.label_str(&entry.title) != algebra.label_str(&action) {
+		bot_fail(run, path, .Apply, "history reads %q", algebra.label_str(&entry.title))
 	}
 
 	// The move keeps the puzzle's solution.
-	if target, ok := features.infer_target(after); !ok || bot_text(target) != run.target {
+	if target, ok := algebra.infer_target(after); !ok || bot_text(target) != run.target {
 		bot_fail(run, path, .Equivalence, "%q no longer solves to %q", after_text, run.target)
 	}
 
@@ -520,7 +521,7 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 	} else if bot_text(reparsed) != after_text {
 		bot_fail(run, path, .Round_Trip, "%q reparses as %q", after_text, bot_text(reparsed))
 	}
-	if tokens := features.tokenize(after); tokens.count >= features.MAX_TOKENS {
+	if tokens := algebra.tokenize(after); tokens.count >= algebra.MAX_TOKENS {
 		bot_fail(run, path, .Capacity, "%q needs %d+ tiles", after_text, tokens.count)
 	}
 
@@ -544,8 +545,7 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 			   unchanged && first > 0 {
 				sign := balance.result_tokens.items[first - 1]
 				is_sign :=
-					features.label_str(&sign.text) == "+" ||
-					features.label_str(&sign.text) == "−"
+					algebra.label_str(&sign.text) == "+" || algebra.label_str(&sign.text) == "−"
 				if sign.kind == .Operator &&
 				   is_sign &&
 				   !balance.alignment.result_matched[first - 1] {
@@ -675,10 +675,10 @@ bot_explore :: proc(run: ^Run, s: ^features.Gameplay_State, path: string, depth:
 				continue
 			}
 			action :=
-				features.describe_move(features.workspace_current(w), w.moves.items[card]).action
+				algebra.describe_move(features.workspace_current(w), w.moves.items[card]).action
 			if bot_check_move(run, chosen, path) {
-				bot_check_state(run, chosen, bot_join(path, features.label_str(&action)))
-				bot_explore(run, chosen, bot_join(path, features.label_str(&action)), depth - 1)
+				bot_check_state(run, chosen, bot_join(path, algebra.label_str(&action)))
+				bot_explore(run, chosen, bot_join(path, algebra.label_str(&action)), depth - 1)
 			}
 		}
 	}
@@ -696,11 +696,11 @@ bot_play_recommended :: proc(
 	ok: bool,
 ) {
 	current := features.workspace_current(&s.workspace)
-	all := features.valid_moves(current)
+	all := algebra.valid_moves(current)
 	if all.count == 0 { return }
 	recommended := all.items[0]
-	label := features.describe_move(current, recommended).action
-	action = strings.clone(features.label_str(&label), context.temp_allocator)
+	label := algebra.describe_move(current, recommended).action
+	action = strings.clone(algebra.label_str(&label), context.temp_allocator)
 
 	// Find a tile whose cards list it, on copies nobody sees.
 	found_tile, found_card := -1, -1

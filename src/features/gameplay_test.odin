@@ -1,7 +1,9 @@
 package features
 
+import "../algebra"
 import "../core"
 import "../shared"
+import "core:fmt"
 import "core:testing"
 
 // ============================================================================
@@ -69,6 +71,7 @@ gp_puzzle :: proc() -> Puzzle {
 		brief = "Preserve equivalence. Transform the formula into its final form.",
 		category = .Algebra,
 		start = "3(x − 4) + 8 = 2x + 17",
+		par = 4,
 	}
 }
 
@@ -590,12 +593,12 @@ given_any_expression_term_when_selected_then_every_valid_transformation_for_that
 	ctx := gp_context()
 	state := gp_open(t, &ctx)
 	capture: Gameplay_Test_Capture
-	checked_terms: [MAX_TOKENS]Expr_Id
+	checked_terms: [algebra.MAX_TOKENS]algebra.Expr_Id
 	checked_count := 0
 
 	for i in 0 ..< state.tile_node_count {
 		term := state.tokens.items[i].term
-		if term == NO_EXPR { continue }
+		if term == algebra.NO_EXPR { continue }
 
 		already_checked := false
 		for checked in checked_terms[:checked_count] {
@@ -606,14 +609,14 @@ given_any_expression_term_when_selected_then_every_valid_transformation_for_that
 		checked_count += 1
 
 		_ = gp_click(&state, state.tile_nodes[i])
-		expected := valid_moves(workspace_current(&state.workspace), term)
+		expected := algebra.valid_moves(workspace_current(&state.workspace), term)
 		testing.expect_value(t, state.workspace.moves.count, expected.count)
 		gp_draw(&state, ctx, &capture)
 		for move in expected.items[:expected.count] {
-			view := describe_move(workspace_current(&state.workspace), move)
+			view := algebra.describe_move(workspace_current(&state.workspace), move)
 			testing.expect(
 				t,
-				gp_has(&capture, label_str(&view.title)),
+				gp_has(&capture, algebra.label_str(&view.title)),
 				"every valid transformation for a selected expression term should be rendered",
 			)
 		}
@@ -652,8 +655,12 @@ given_no_expression_token_is_selected_when_apply_is_clicked_then_the_formula_and
 
 	testing.expect_value(t, workspace_step(&state.workspace), 0)
 	testing.expect_value(t, state.workspace.entry_count, 1)
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), START)
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(
+		t,
+		algebra.format_equation(workspace_current(&state.workspace), buf[:]),
+		START,
+	)
 }
 
 @(test)
@@ -700,7 +707,7 @@ given_an_addition_operator_when_clicked_then_it_is_selected_independently_of_its
 	plus_node := -1
 	for i in 0 ..< state.tile_node_count {
 		token := state.tokens.items[i]
-		if token.kind == .Operator && label_str(&token.text) == "+" {
+		if token.kind == .Operator && algebra.label_str(&token.text) == "+" {
 			plus_node = state.tile_nodes[i]
 			break
 		}
@@ -732,7 +739,7 @@ given_an_addition_operator_when_clicked_then_it_is_selected_independently_of_its
 	plus_node = -1
 	for i in 0 ..< state.tile_node_count {
 		token := state.tokens.items[i]
-		if token.kind == .Operator && label_str(&token.text) == "+" {
+		if token.kind == .Operator && algebra.label_str(&token.text) == "+" {
 			plus_node = state.tile_nodes[i]
 			break
 		}
@@ -952,19 +959,21 @@ given_the_window_is_resized_when_a_card_is_clicked_at_the_new_scale_then_it_is_s
 given_a_leading_negative_constant_when_adding_it_to_both_sides_then_the_term_cancels_and_the_chip_merges :: proc(
 	t: ^testing.T,
 ) {
-	source, err := parse_equation("-12 + 3x + 8 = 2x + 17")
+	source, err := algebra.parse_equation("-12 + 3x + 8 = 2x + 17")
 	testing.expect(t, err == .None, "equation should parse")
-	moves := valid_moves_by_token(source, 1) // the "12" tile
-	move: Move
+	moves := algebra.valid_moves_by_token(source, 1) // the "12" tile
+	move: algebra.Move
 	found := false
 	for m in moves.items[:moves.count] {
-		if m.kind == .Add_To_Both && !m.operand.has_var && m.operand.coef == (Rational{12, 1}) {
+		if m.kind == .Add_To_Both &&
+		   !m.operand.has_var &&
+		   m.operand.coef == (algebra.Rational{12, 1}) {
 			move, found = m, true
 		}
 	}
 	testing.expect(t, found, "Add 12 should be offered")
 	if !found { return }
-	result, ok := apply_move(source, move)
+	result, ok := algebra.apply_move(source, move)
 	testing.expect(t, ok, "Add 12 should apply")
 
 	anim, duration, prepared := gameplay_prepare_balance_animation(source, result, move)
@@ -991,12 +1000,12 @@ gp_balance_case :: proc(
 	anim: Gameplay_Balance_Animation,
 	ok: bool,
 ) {
-	source, err := parse_equation(start)
+	source, err := algebra.parse_equation(start)
 	testing.expect(t, err == .None, "equation should parse", loc = loc)
-	moves := valid_moves_by_token(source, token)
+	moves := algebra.valid_moves_by_token(source, token)
 	for m in moves.items[:moves.count] {
 		if m.kind != .Add_To_Both && m.kind != .Subtract_From_Both { continue }
-		result, applied := apply_move(source, m)
+		result, applied := algebra.apply_move(source, m)
 		testing.expect(t, applied, "the balance move should apply", loc = loc)
 		prepared: bool
 		anim, _, prepared = gameplay_prepare_balance_animation(source, result, m)
@@ -1038,7 +1047,7 @@ given_a_group_on_the_other_side_when_a_term_is_moved_across_then_the_chip_lands_
 				"%q: result tile %d (%s) appended=%v",
 				c.start,
 				j,
-				label_str(&res.items[j].text),
+				algebra.label_str(&res.items[j].text),
 				appended,
 			)
 		}
@@ -1067,18 +1076,18 @@ given_a_plain_like_term_after_a_group_when_a_term_is_moved_across_then_the_chip_
 gp_prepare_scale :: proc(
 	t: ^testing.T,
 	src: string,
-	kind: Move_Kind,
+	kind: algebra.Move_Kind,
 	loc := #caller_location,
 ) -> (
 	anim: Gameplay_Scale_Animation,
 	ok: bool,
 ) {
-	source, err := parse_equation(src)
-	testing.expect_value(t, err, Parse_Error.None, loc)
-	moves := valid_moves(source)
+	source, err := algebra.parse_equation(src)
+	testing.expect_value(t, err, algebra.Parse_Error.None, loc)
+	moves := algebra.valid_moves(source)
 	testing.expect(t, moves.count == 1 && moves.items[0].kind == kind, "one scale move", loc = loc)
 	if moves.count != 1 { return }
-	result, applied := apply_move(source, moves.items[0])
+	result, applied := algebra.apply_move(source, moves.items[0])
 	testing.expect(t, applied, "the scale move should apply", loc = loc)
 	anim, _, ok = gameplay_prepare_scale_animation(source, result, moves.items[0])
 	testing.expect(t, ok, "the scale animation should be prepared", loc = loc)
@@ -1093,7 +1102,7 @@ given_3x_equals_18_when_dividing_by_3_then_the_coefficient_cancels_and_18_become
 	if !ok { return }
 	// source: 3 x = 18      result: x = 6
 	testing.expect(t, anim.dividing, "the chip reads ÷")
-	testing.expect_value(t, anim.factor, Rational{3, 1})
+	testing.expect_value(t, anim.factor, algebra.Rational{3, 1})
 	testing.expect(t, anim.cancelled[0], "the 3 is cleared by the chip")
 	testing.expect(t, !anim.cancelled[1] && !anim.cancelled[2], "x and = survive")
 	testing.expect_value(t, anim.alignment.source_to_result[1], 0) // x glides
@@ -1112,7 +1121,7 @@ given_minus_3x_equals_12_when_dividing_by_minus_3_then_the_sign_and_coefficient_
 	anim, ok := gp_prepare_scale(t, "−3x = 12", .Divide_Both)
 	if !ok { return }
 	// source: − 3 x = 12    result: x = − 4
-	testing.expect_value(t, anim.factor, Rational{-3, 1})
+	testing.expect_value(t, anim.factor, algebra.Rational{-3, 1})
 	testing.expect(t, anim.cancelled[0] && anim.cancelled[1], "−3 is cleared as one coefficient")
 	testing.expect_value(t, anim.alignment.source_to_result[2], 0)
 	testing.expect_value(t, anim.value_lo, 4)
@@ -1129,7 +1138,7 @@ given_minus_x_equals_5_when_multiplying_by_minus_1_then_the_sign_cancels_and_5_b
 	if !ok { return }
 	// source: − x = 5       result: x = − 5
 	testing.expect(t, !anim.dividing, "the chip reads ×")
-	testing.expect_value(t, anim.factor, Rational{-1, 1})
+	testing.expect_value(t, anim.factor, algebra.Rational{-1, 1})
 	testing.expect(t, anim.cancelled[0], "the leading minus is the coefficient −1")
 	testing.expect(t, !anim.cancelled[1], "x survives")
 	testing.expect_value(t, anim.alignment.source_to_result[1], 0)
@@ -1184,8 +1193,13 @@ gp_open_divide :: proc(t: ^testing.T, ctx: ^Context) -> Gameplay_State {
 
 @(private = "file")
 gp_current_is :: proc(t: ^testing.T, s: ^Gameplay_State, want: string, loc := #caller_location) {
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(workspace_current(&s.workspace), buf[:]), want, loc)
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(
+		t,
+		algebra.format_equation(workspace_current(&s.workspace), buf[:]),
+		want,
+		loc,
+	)
 }
 
 @(test)
@@ -1204,9 +1218,9 @@ given_divide_by_3_was_applied_when_undo_is_pressed_then_the_scale_animation_rewi
 	testing.expect_value(t, a.playback, Gameplay_Playback.Rewind)
 	testing.expect_value(t, a.duration, GP_SCALE_DURATION)
 	// The animation still maps "before" → "after"; rewinding plays it from the end.
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(a.source, buf[:]), "3x = 18")
-	testing.expect_value(t, format_equation(a.result, buf[:]), "x = 6")
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(t, algebra.format_equation(a.source, buf[:]), "3x = 18")
+	testing.expect_value(t, algebra.format_equation(a.result, buf[:]), "x = 6")
 	testing.expect_value(t, gameplay_animation_time(a), GP_SCALE_DURATION)
 }
 
@@ -1340,10 +1354,10 @@ given_each_commute_shape_when_the_swap_is_prepared_then_blocks_and_shape_match :
 		{"x + 3(x + 1) − 2 = 0", "x − 2 + 3(x + 1) = 0", .Signed_Terms, 1, 7, 2},
 	}
 	for c in cases {
-		source, source_err := parse_equation(c.source)
-		result, result_err := parse_equation(c.result)
-		testing.expect_value(t, source_err, Parse_Error.None)
-		testing.expect_value(t, result_err, Parse_Error.None)
+		source, source_err := algebra.parse_equation(c.source)
+		result, result_err := algebra.parse_equation(c.result)
+		testing.expect_value(t, source_err, algebra.Parse_Error.None)
+		testing.expect_value(t, result_err, algebra.Parse_Error.None)
 		anim, duration, ok := gameplay_prepare_swap_animation(source, result, {})
 		testing.expectf(t, ok, "%s → %s should animate", c.source, c.result)
 		testing.expect_value(t, duration, GP_SWAP_DURATION)
@@ -1359,8 +1373,8 @@ given_signed_terms_next_to_equals_when_swapped_then_the_equals_stays_outside_the
 	t: ^testing.T,
 ) {
 	// source tokens: 3 x − 12 + 8 = 2 x + 17   ("=" is token 6)
-	source, _ := parse_equation("3x − 12 + 8 = 2x + 17")
-	result, _ := parse_equation("3x + 8 − 12 = 2x + 17")
+	source, _ := algebra.parse_equation("3x − 12 + 8 = 2x + 17")
+	result, _ := algebra.parse_equation("3x + 8 − 12 = 2x + 17")
 	anim, _, ok := gameplay_prepare_swap_animation(source, result, {})
 	testing.expect(t, ok, "the signed terms should swap")
 	testing.expect_value(t, anim.shape, Swap_Shape.Signed_Terms)
@@ -1543,10 +1557,10 @@ given_moves_were_applied_when_restart_is_clicked_then_the_formula_melts_back_to_
 	testing.expect_value(t, a.playback, Gameplay_Playback.Rewind)
 	testing.expect_value(t, a.duration, GP_RESTART_DURATION)
 	caption := a.caption
-	testing.expect_value(t, label_str(&caption), "Back to the start")
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(a.source, buf[:]), START)
-	testing.expect_value(t, format_equation(a.result, buf[:]), REFERENCE)
+	testing.expect_value(t, algebra.label_str(&caption), "Back to the start")
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(t, algebra.format_equation(a.source, buf[:]), START)
+	testing.expect_value(t, algebra.format_equation(a.result, buf[:]), REFERENCE)
 }
 
 @(test)
@@ -1771,7 +1785,7 @@ given_2x_equals_7_when_dividing_by_2_then_the_scale_animation_targets_one_fracti
 	testing.expect_value(t, anim.result_lo, 2) // "7/2" is a single tile
 	testing.expect_value(t, anim.result_hi, 2)
 	result := anim.result_tokens.items[2]
-	testing.expect_value(t, label_str(&result.text), "7/2")
+	testing.expect_value(t, algebra.label_str(&result.text), "7/2")
 }
 
 @(test)
@@ -1811,10 +1825,10 @@ given_the_fraction_puzzle_when_subtract_1_and_divide_by_2_are_applied_then_it_is
 	_ = gp_key(&state, .Confirm) // Divide by 2 → x = 7/2
 	gp_tick(&state, 10)
 
-	buf: [LABEL_CAP * 2]u8
+	buf: [algebra.LABEL_CAP * 2]u8
 	testing.expect_value(
 		t,
-		format_equation(workspace_current(&state.workspace), buf[:]),
+		algebra.format_equation(workspace_current(&state.workspace), buf[:]),
 		"x = 7/2",
 	)
 	testing.expect(t, workspace_solved(&state.workspace), "x = 7/2 solves the puzzle")
@@ -1853,8 +1867,12 @@ given_a_fraction_result_when_undone_then_the_integer_state_returns :: proc(t: ^t
 	_ = gp_key(&state, .Undo)
 	gp_tick(&state, GP_SCALE_DURATION)
 
-	buf: [LABEL_CAP * 2]u8
-	testing.expect_value(t, format_equation(workspace_current(&state.workspace), buf[:]), "2x = 7")
+	buf: [algebra.LABEL_CAP * 2]u8
+	testing.expect_value(
+		t,
+		algebra.format_equation(workspace_current(&state.workspace), buf[:]),
+		"2x = 7",
+	)
 	testing.expect_value(t, state.formula_animation.duration, f32(0))
 }
 
@@ -1890,7 +1908,7 @@ given_a_tab_when_clicked_then_moves_are_filtered_and_no_puzzle_opens :: proc(t: 
 
 	_ = gp_click(&state, state.tab_nodes[.Arithmetic])
 	testing.expect_value(t, state.workspace.moves.count, 1)
-	testing.expect_value(t, state.workspace.moves.items[0].kind, Move_Kind.Distribute)
+	testing.expect_value(t, state.workspace.moves.items[0].kind, algebra.Move_Kind.Distribute)
 }
 
 @(test)
@@ -2013,11 +2031,11 @@ given_an_arithmetic_puzzle_when_played_through_the_tiles_then_it_is_solved :: pr
 given_a_product_when_multiplied_then_its_three_tiles_are_pulled_into_the_value :: proc(
 	t: ^testing.T,
 ) {
-	source, _ := parse_expression("2 + 3 × 4")
-	moves := valid_moves(source)
+	source, _ := algebra.parse_expression("2 + 3 × 4")
+	moves := algebra.valid_moves(source)
 	testing.expect_value(t, moves.count, 1)
 	if moves.count != 1 { return }
-	result, _ := apply_move(source, moves.items[0])
+	result, _ := algebra.apply_move(source, moves.items[0])
 
 	anim, duration, ok := gameplay_prepare_product_animation(source, result, moves.items[0])
 
@@ -2035,11 +2053,11 @@ given_a_product_when_multiplied_then_its_three_tiles_are_pulled_into_the_value :
 given_a_negative_product_on_the_right_when_multiplied_then_the_sign_stays_put :: proc(
 	t: ^testing.T,
 ) {
-	source, _ := parse_equation("x = 1 − 2 × 3")
-	result, _ := parse_equation("x = 1 − 6")
-	tokens := tokenize(source)
+	source, _ := algebra.parse_equation("x = 1 − 2 × 3")
+	result, _ := algebra.parse_equation("x = 1 − 6")
+	tokens := algebra.tokenize(source)
 	// The product term owns tiles 4 .. 6 ("2 × 3"); the − before it is an operator.
-	move := Move {
+	move := algebra.Move {
 		kind   = .Multiply_Constants,
 		side   = .Right,
 		target = tokens.items[4].term,
@@ -2066,4 +2084,160 @@ given_an_arithmetic_puzzle_when_multiply_is_applied_then_the_magnet_animation_pl
 	_, is_magnet := state.formula_animation.payload.(Gameplay_Magnet_Animation)
 	testing.expect(t, is_magnet, "Multiply 3 × 4 plays the magnet animation")
 	testing.expect_value(t, state.formula_animation.duration, GP_MAGNET_DURATION)
+}
+
+// ============================================================================
+// Feature: par and hints on the Transformation screen
+//   Rule: the formula panel shows PAR beside STEP; HINT, under the goal card,
+//         readies the next move of a shortest solution without applying it.
+// ============================================================================
+
+@(test)
+given_the_screen_when_drawn_then_the_par_and_the_hint_button_show :: proc(t: ^testing.T) {
+	ctx := gp_context()
+	s := gp_open(t, &ctx)
+	capture: Gameplay_Test_Capture
+	gp_draw(&s, ctx, &capture)
+	gp_expect_all(t, &capture, {"STEP 00", "PAR 4", GP_HINT_LABEL})
+}
+
+@(test)
+given_the_hint_button_when_laid_out_then_it_sits_in_the_goal_panel_under_the_goal_card :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	s := gp_open(t, &ctx)
+	hint := s.tree.nodes[s.hint_node].rect
+	testing.expect_value(t, hint, gp_rect_hint(s.origin_x))
+	panel := gp_rect_goal(s.origin_x)
+	card := gp_rect_target(s.origin_x)
+	testing.expect(t, hint.w > 0 && hint.h > 0, "the button has a size")
+	testing.expect(
+		t,
+		hint.x >= panel.x &&
+		hint.x + hint.w <= panel.x + panel.w &&
+		hint.y + hint.h <= panel.y + panel.h,
+		"inside the goal panel",
+	)
+	testing.expect(t, hint.y >= card.y + card.h, "under the goal card")
+	testing.expect(
+		t,
+		hint.x == card.x && hint.w == card.w,
+		"in the goal card's column, as wide as it",
+	)
+	// The completion rule (left column, from panel.x + 24) ends before it.
+	rule := CATEGORIES[.Algebra].completion_rule
+	rule_end := panel.x + 24 + puzzle_test_measure_text(rule, 14, s.fonts.ui)
+	testing.expect(t, rule_end < hint.x, "clear of the completion rule")
+	testing.expect(t, s.hint_node != s.apply_node, "HINT is its own button")
+}
+
+@(test)
+given_the_hint_button_when_clicked_then_the_hinted_move_is_ready_in_view_but_not_applied :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	s := gp_open(t, &ctx)
+	hint, _, ok := workspace_hint(&s.workspace)
+	if !testing.expect(t, ok, "the start has a hint") { return }
+
+	_ = gp_click(&s, s.hint_node)
+
+	w := &s.workspace
+	testing.expect_value(t, workspace_step(w), 0)
+	if !testing.expect(t, w.selected_move < w.moves.count, "a move is chosen") { return }
+	testing.expect_value(t, w.moves.items[w.selected_move], hint)
+	if !testing.expect(t, w.selected_move < s.move_node_count, "its card exists") { return }
+	card := s.tree.nodes[s.move_nodes[w.selected_move]].rect
+	view := gp_moves_view_rect(s.origin_x)
+	testing.expect(
+		t,
+		card.y >= view.y && card.y + card.h <= view.y + view.h,
+		"the hinted card is in view",
+	)
+}
+
+@(test)
+given_each_inferred_goal_puzzle_when_played_by_the_hint_and_apply_buttons_then_it_is_solved_at_par :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	for puzzle in PUZZLES {
+		if goal_is_authored(puzzle.category) { continue }
+		s := init_gameplay(&ctx, puzzle, gp_run())
+		for _ in 0 ..< puzzle.par {
+			_ = gp_click(&s, s.hint_node)
+			_ = gp_click(&s, s.apply_node)
+			gp_tick(&s, 5) // let the move's animation finish
+		}
+		w := &s.workspace
+		if !testing.expectf(
+			t,
+			workspace_solved(w) && workspace_step(w) == puzzle.par,
+			"%s: %d moves by HINT and APPLY, solved %v, par %d",
+			puzzle.title,
+			workspace_step(w),
+			workspace_solved(w),
+			puzzle.par,
+		) {
+			return
+		}
+		capture: Gameplay_Test_Capture
+		gp_draw(&s, ctx, &capture)
+		buf: [32]u8
+		par := fmt.bprintf(buf[:], "PAR %d", puzzle.par)
+		if !testing.expectf(t, gp_has(&capture, par), "%s: draws %q", puzzle.title, par) { return }
+	}
+}
+
+@(test)
+given_the_screen_paused_or_solved_when_hint_is_clicked_then_nothing_changes :: proc(
+	t: ^testing.T,
+) {
+	ctx := gp_context()
+	s := gp_open(t, &ctx)
+	_ = gp_key(&s, .Pause)
+	_ = gp_click(&s, s.hint_node)
+	w := &s.workspace
+	testing.expect(t, w.selection == nil && w.selected_op == -1, "paused: nothing selected")
+
+	puzzle := gp_puzzle()
+	puzzle.start, puzzle.par = "x + 7 = 12", 1
+	s = init_gameplay(&ctx, puzzle, gp_run())
+	_ = gp_click(&s, s.hint_node)
+	_ = gp_click(&s, s.apply_node)
+	gp_tick(&s, 5)
+	w = &s.workspace
+	if !testing.expect(t, workspace_solved(w), "solved by one hint") { return }
+	_ = gp_click(&s, s.hint_node)
+	testing.expect(t, w.selection == nil && w.selected_op == -1, "solved: nothing selected")
+	testing.expect_value(t, workspace_step(w), 1)
+}
+
+@(test)
+given_a_card_below_the_visible_ones_when_revealed_then_the_moves_panel_scrolls_to_it :: proc(
+	t: ^testing.T,
+) {
+	// The helper HINT uses to bring its card into view.
+	count := GP_MOVES_VISIBLE_MAX + 3
+	view := gp_moves_view_rect(0)
+	for index in ([?]int{count - 1, 0, GP_MOVES_VISIBLE_MAX}) {
+		scroll: f32 = index == 0 ? 500 : 0
+		gp_reveal_card(&scroll, 0, index, count)
+		card := gp_move_card_rect(0, index, count)
+		card.y -= scroll
+		if !testing.expectf(
+			t,
+			card.y >= view.y && card.y + card.h <= view.y + view.h + 0.01,
+			"card %d of %d is in view after scrolling to %v",
+			index,
+			count,
+			scroll,
+		) {
+			return
+		}
+	}
+	scroll: f32 = 7
+	gp_reveal_card(&scroll, 0, count, count) // out of range: no change
+	testing.expect_value(t, scroll, 7)
 }

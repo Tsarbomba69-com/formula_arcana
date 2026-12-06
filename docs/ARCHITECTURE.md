@@ -16,7 +16,7 @@ The current codebase contains an interactive main menu, a puzzle-selection flow,
 | Host process and frame loop | `src/main.odin` | Window lifetime, host services, event translation, update/draw calls, reload polling |
 | Module implementation | `src/game_module/module.odin` | Module state, screen composition, ABI callbacks, snapshot serialization |
 | Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, gameplay screen and animations |
-| Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, rewriting, equivalence, solver status |
+| Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, rewriting, equivalence, shortest-solution search |
 | Reusable application/UI foundations | `src/core/` | Events, navigation, configuration/progress values, UI tree and drawing |
 | ABI and reload loader | `src/hot_reload/` | ABI declarations, dynamic library lifecycle, source watcher |
 | Raylib integration | `src/platform/` | Window, renderer, texture and font managers |
@@ -89,7 +89,6 @@ The gameplay screen is split by concern:
 | `puzzles.odin` | Categories (`CATEGORIES`: completion rules, goal form), the puzzle catalog (`PUZZLES`, grouped by category) and the HUD run info derived from progress |
 | `gameplay_layout.odin` | Fixed panel and formula-tile geometry |
 | `hud.odin` | Round, score, streak, and clock formatting |
-| `algebra.odin` | Compatibility façade re-exporting `src/algebra` names to feature code |
 
 Applying a move starts a short, non-interactive formula animation whose payload depends on the move kind. `gameplay_move_animation` picks the preparer; every preparer has the shape `(source, result, move) -> (payload, duration, ok)` and builds its payload from the source and result token lists. Drawing is in `gameplay_animation_view.odin`. Undo replays the same animation backwards (`Gameplay_Playback.Rewind`), so every move animation is reversible without extra code:
 
@@ -107,7 +106,7 @@ Keep screen-specific state and behavior together in this package. A domain conce
 
 ### Algebra: `src/algebra/`
 
-The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection, and player-facing descriptions.
+The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`) and lists every move a player can make (`player_moves`); `rewrite.odin` applies them (`apply_move`); `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
 
 Balance moves return a simplified result but deliberately keep the operation explicit when simplifying would finish the solve in the same step.
 
@@ -135,7 +134,7 @@ The game draws its own pointer (`src/features/cursor.odin`): a sprite from `asse
 
 The current practical dependency boundaries are:
 
-- `features` depends on `core`, `shared`, and `algebra`.
+- `features` depends on `core`, `shared`, and `algebra`, and names algebra symbols fully qualified (`algebra.Equation`, `algebra.apply_move`).
 - `algebra` depends only on Odin's standard library.
 - `core` uses `shared` values and renderer contracts where needed.
 - `platform` implements shared renderer/resource behavior using Raylib.
@@ -267,7 +266,7 @@ The loader's rollback guarantee concerns which module remains active. It does no
 - Development watcher builds a candidate and the loader validates and activates it while retaining the previous module on reported pre-activation failures.
 - Main menu, puzzle-selection flow, core UI foundations, and package tests exist.
 - Gameplay screen: term and operator selection, recommended and contextual moves with previews, apply/undo/restart, transformation history, clock/pause, solved-state detection, and per-move formula animations.
-- Algebra engine: parsing, tokenizing, Distribute, Combine constants/like terms, Add/Subtract to both sides, Divide both sides, Commute, equivalence metadata, and solver status.
+- Algebra engine: parsing, tokenizing, Distribute, Combine constants/like terms, Add/Subtract to both sides, Divide both sides, Commute, equivalence metadata, and a shortest-solution solver.
 
 ### Partial or placeholder
 

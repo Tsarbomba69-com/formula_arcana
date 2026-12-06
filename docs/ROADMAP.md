@@ -42,7 +42,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 - [ ] **`Apply_Function` (Square), `Associate`:** these move kinds exist but nothing offers or animates them.
 - [x] **Rational numbers:** `Divide_Both` is only offered when the division is exact. Real puzzles need fractions such as `x = 7/2`. Done: exact `Rational` constants, Divide always offered on `ax = c`.
 - [ ] **Rational expressions** (after *Rational numbers*): variables and whole terms in fractions, `x/2`, `(x + 1)/2`, `3/(x + 1) = 2`. Needs a division node, excluded values (`x ≠ −1`), "multiply both sides by the denominator" moves that can introduce extraneous solutions (`Equivalence.May_Introduce_Extra_Solutions`), and a guard against cross-multiplying into `x²`. Gets its own definition.
-- [ ] **Solver search:** a shortest-path search over moves (breadth-first search or A*). This unlocks par scores, hints, puzzle validation, and the generator below.
+- [x] **Solver search:** a shortest-path search over moves. Done: `algebra.solve` searches breadth-first over `player_moves`, every move some tile lists (`tile_moves`, tested against the real screen), not only the recommended ones, so par is exactly what a player can reach; a catalog test checks every ALGEBRA and ARITHMETIC puzzle solves within `ALGEBRA_MAX_MOVES`. Every puzzle states its par, checked against the solver. Left: the generator below.
 - [ ] **Puzzle data out of code:** move `PUZZLES` to an asset file (ties in with the TODO item *Construct UI by asset file*). Validate every puzzle at load time: it parses, and the solver can reach the goal.
 - [ ] **Difficulty curve:** an ordered campaign introducing one concept at a time: balance → combine → distribute → negative terms → fractions → variables on both sides.
 
@@ -61,7 +61,7 @@ Goal: enough mechanics and puzzles for a first campaign (about 20–30 algebra p
 - [ ] Sound effects for moves and solves, plus music.
 - [ ] Onboarding for the first puzzle: highlight a term, explain "select, then apply".
 - [ ] Keyboard-only play: tile focus with arrow keys, apply with Confirm. The input events already exist.
-- [ ] Hint system (needs solver search).
+- [x] Hint system. Done: HINT on both screens selects the next move of a shortest solution (its tile and card) without applying it, and the formula panel shows PAR beside STEP. Left: the testing bot does not yet check algebra par and hints (it does for LOGIC); scoring against par.
 - [ ] Release builds without hot reload, tested on every target OS. Built: `./build.sh build release` links the module in (`HOT_RELOAD=false`), and CI builds, tests and uploads it on Linux, Windows and macOS, smoke-running it on Linux. Left: play the Windows and macOS builds by hand, since CI can't open a window there.
 - [x] **Testing bot** (from TODO.md): an automated player that solves every puzzle through gameplay input, run in CI. Done: [src/bot](../src/bot/bot.odin), run by `./build.sh test`; `./build.sh bot` watches it play in a window. It follows the recommended path and, at every state on it, applies every move reachable from any tile (two moves deep), checking general rules (`Check`): solvable, no dead ends, Apply/undo, equivalence, print/parse round trip, tile capacity, every move animates, no jump at an animation's first or last frame, balance chips merge only into a changing term, tabs filter by category. Coverage is limited to shapes the catalog contains (e.g. no group holds three terms yet). Its first run found a dead end (x only on the right, e.g. `12 = 3x`), fixed by a new ALGEBRA move, **Swap sides** (`a = b → b = a`, offered on the `=` tile), plus a jump at the end of the Distribute and Combine/Multiply constants animations, which now cross-fade into the result.
 
@@ -107,7 +107,6 @@ Generate puzzles backward: start from `x = k` and apply random inverse moves, th
 - **File size:** `gameplay_state.odin` (~1,070 lines) and `gameplay_view.odin` (~1,425 lines) are growing fast. Animation preparation and drawing should move into a `gameplay_animation.odin`, keyed by payload type.
 - **Animation provenance:** swap and balance animations rebuild token correspondences by diffing token lists, while magnet uses `move_animation_map` from `algebra`. Diffing is fragile with repeated tokens (`x + x`, two `2`s). The long-term fix is for `apply_move` to return token provenance (source token → result token) for every move kind, so the view never guesses.
 - **Hardcoded layout:** panel geometry is fixed constants in `gameplay_layout.odin`. That's fine for now, but it blocks the *UI by asset file* TODO and arbitrary aspect ratios.
-- **Façade drift:** `features/algebra.odin` re-exports algebra names by hand, so every new algebra type needs a manual alias. Consider importing `algebra` directly in feature files.
 
 ### Platform and hot reload
 
@@ -119,7 +118,7 @@ Generate puzzles backward: start from `x = k` and apply random inverse moves, th
 ### Testing
 
 - Animation correctness is only checked at the preparation level (token mappings), not frame by frame. A small set of "golden" frame captures at fixed progress values would catch visual regressions.
-- The solver, once implemented, should be the oracle for puzzle validity in tests: every shipped puzzle is solvable within capacity limits.
+- The solver is the oracle for puzzle validity: every shipped ALGEBRA and ARITHMETIC puzzle is solvable within `ALGEBRA_MAX_MOVES` ([workspace_test.odin](../src/features/workspace_test.odin)). It does not yet check token capacity along the way.
 - The testing bot (M4) is the end-to-end check that every puzzle can be completed through real input.
 
 ## Open questions

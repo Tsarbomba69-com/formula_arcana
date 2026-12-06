@@ -605,6 +605,70 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 	return
 }
 
+// Enough for every distinct move all tiles of a full equation can offer.
+MAX_PLAYER_MOVES :: 64
+
+Player_Move_List :: struct {
+	items: [MAX_PLAYER_MOVES]Move,
+	count: int,
+}
+
+// The moves the Transformation screen lists while tile `tok_idx` (a tokenize
+// index) is selected: a term's tile, its brackets included, lists the
+// recommended moves that touch its term (valid_moves(eq, term)); an
+// operator's tile, "=" included, what that token anchors (valid_moves(eq,
+// tok_idx): contextual balance next to it, commutes, Swap_Sides). Empty out
+// of range.
+tile_moves :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
+	if eq.count == 0 || eq.overflow { return }
+	tokens := tokenize(eq)
+	if tok_idx < 0 || tok_idx >= tokens.count { return }
+	tok := tokens.items[tok_idx]
+	switch {
+	case tok.term != NO_EXPR: return valid_moves_by_expr(eq, tok.term)
+	case tok.kind == .Operator: return valid_moves_by_token(eq, tok_idx)
+	}
+	return
+}
+
+// Every distinct move a player can make on `eq` on the Transformation screen,
+// that is every move some tile lists (tile_moves): the recommended moves a
+// tile lists first, in valid_moves order, then the rest, tiles left to right.
+// Each move once; every one applies with apply_move. Empty for a zero-value
+// or overflowed equation.
+player_moves :: proc(eq: Equation) -> (out: Player_Move_List) {
+	if eq.count == 0 || eq.overflow { return }
+	add :: proc(out: ^Player_Move_List, eq: Equation, m: Move) {
+		for c in out.items[:out.count] {
+			if c == m { return }
+		}
+		if out.count >= MAX_PLAYER_MOVES { return }
+		if _, ok := apply_move(eq, m); !ok { return }
+		out.items[out.count] = m
+		out.count += 1
+	}
+	tokens := tokenize(eq)
+	by_tile: [MAX_TOKENS]Move_List
+	for i in 0 ..< tokens.count { by_tile[i] = tile_moves(eq, i) }
+	listed :: proc(by_tile: []Move_List, m: Move) -> bool {
+		for list in by_tile {
+			list := list
+			for c in list.items[:list.count] {
+				if c == m { return true }
+			}
+		}
+		return false
+	}
+	recommended := valid_moves(eq)
+	for m in recommended.items[:recommended.count] {
+		if listed(by_tile[:tokens.count], m) { add(&out, eq, m) }
+	}
+	for &list in by_tile[:tokens.count] {
+		for m in list.items[:list.count] { add(&out, eq, m) }
+	}
+	return
+}
+
 valid_moves :: proc {
 	valid_moves_by_expr,
 	valid_moves_by_token,
