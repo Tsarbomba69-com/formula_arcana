@@ -72,13 +72,16 @@ solve :: proc(
 	append(&states, Search_State{parent = -1})
 	append(&layer, Layer_Item{eq = start, state = 0})
 
+	// Each state's moves and their results, worked out together.
+	results := make([]Equation, MAX_PLAYER_MOVES, allocator)
+	defer delete(results, allocator)
+
 	for depth in 0 ..< depth_limit {
 		clear(&next)
 		for &item in layer {
-			moves := player_moves(item.eq)
-			for m in moves.items[:moves.count] {
-				after, ok := apply_move(item.eq, m)
-				if !ok { continue }
+			moves := alg_player_moves(item.eq, results)
+			for m, i in moves.items[:moves.count] {
+				after := results[i]
 				text := format_equation(after, buf[:])
 				if text in seen { continue }
 				if len(states) >= MAX_SEARCH_STATES {

@@ -208,9 +208,14 @@ alg_sum_specs :: proc(specs: Spec_List, kind: Spec_Kind) -> (total: Rational, ok
 	return total, true
 }
 
-// Applies `m` WITHOUT checking that it is offered (callers check).
+// Applies `m` WITHOUT checking that it is offered (callers check). `source`
+// is left as it was: some moves rebuild the tree in place, so they work on a
+// copy, and a caller may perform several moves on one equation.
 @(private = "package")
-alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
+alg_perform :: proc(source: ^Equation, m: Move) -> (out: Equation, ok: bool) {
+	when ODIN_TEST { g_perform_calls += 1 }
+	work := source^
+	eq := &work
 	name := alg_eq_name(eq)
 	left, right := alg_side_specs(eq, .Left), alg_side_specs(eq, .Right)
 
@@ -340,16 +345,20 @@ alg_perform :: proc(eq: ^Equation, m: Move) -> (out: Equation, ok: bool) {
 apply_move :: proc(eq: Equation, m: Move) -> (result: Equation, ok: bool) {
 	eq := eq
 	all := alg_all_moves(&eq)
-	offered := false
-	for c in all.items[:all.count] {
-		if c == m { offered = true }
-	}
-	if !offered { offered = alg_is_contextual_balance_move(&eq, m) }
-	if !offered { offered = alg_is_contextual_commute_move(&eq, m) }
-	if !offered { return eq, false }
+	if !alg_is_offered(&eq, &all, m) { return eq, false }
 	out, built := alg_perform(&eq, m)
 	if !built { return eq, false }
 	return out, true
+}
+
+// Whether apply_move accepts `m` on `eq`, given `all` (alg_all_moves of
+// `eq`): a move it offers, or a balance or commute a tile anchors.
+@(private = "package")
+alg_is_offered :: proc(eq: ^Equation, all: ^Move_List, m: Move) -> bool {
+	for c in all.items[:all.count] {
+		if c == m { return true }
+	}
+	return alg_is_contextual_balance_move(eq, m) || alg_is_contextual_commute_move(eq, m)
 }
 
 @(private = "package")

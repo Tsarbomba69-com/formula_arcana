@@ -132,7 +132,7 @@ Keep screen-specific state and behavior together in this package. A domain conce
 
 The algebra package is the equation engine. It has no UI or host dependencies and is tested on its own. `types.odin` holds the fixed-capacity expression tree (`Equation`, `Expr_Id`) and move types; `parser.odin` and `lexer.odin` convert text to equations and equations to display tokens; `analyze.odin` classifies additive terms and builds token-level animation provenance; `strategy.odin` recommends moves (`valid_moves`), says what the screen lists for each tile (`tile_moves`), and lists every move a player can make (`player_moves`, the union over tiles); `rewrite.odin` applies them (`apply_move`); `scope.odin` prints what a tile selects (`term_span`, `operation_span`, `format_tokens`) for the screen's SCOPE line; `equivalence.odin`, `solver.odin`, and `printer.odin` cover equivalence metadata, solved-state detection with a breadth-first shortest-solution search (`solve`), and player-facing descriptions.
 
-`solve` searches exactly `player_moves`, so par and hints never rely on a move the screen doesn't offer; a features test checks that selecting each tile lists exactly `tile_moves`.
+`solve` searches exactly `player_moves`, so par and hints never rely on a move the screen doesn't offer; a features test checks that selecting each tile lists exactly `tile_moves`. `player_moves` works a state's moves out once and derives every tile's list from them, performs each move it lists once (the balance moves operator tiles anchor are checked there, not per tile), and `solve` takes each move's result from that listing instead of applying it again; tests hold both to this by counting `alg_all_moves` and `alg_perform` calls. Applying a move never changes the equation it is applied to, so one equation can take several moves in turn.
 
 Balance moves return a simplified result but deliberately keep the operation explicit when simplifying would finish the solve in the same step.
 
@@ -147,7 +147,7 @@ The bot plays every catalog puzzle through gameplay input only (clicks, keys, fr
 Both screens are played by the same flows; only what each engine knows is per screen:
 
 | File | Contents |
-|------|----------|
+| ------ | ---------- |
 | `screen.odin` | The screen layer: input (click, key, tick, wheel, settle) and what the bot reads (formula, step, moves, history, animation, hint), each dispatching on `Bot_Screen` and going through the shared `Screen_Frame`; copies on the heap (`bot_clone`, `bot_release`, `bot_adopt`) |
 | `bot.odin` | `Check` and `Report`, the watcher, the capture renderer, and the shared flows: checking a move (Apply, the engine's result, animation edges, undo), exploring off the line, playing by HINT, the finish and par checks, and the entry points |
 | `algebra_bot.odin` | The Transformation screen's own oracles: the category tabs, the inferred answer kept, the balance chip's merge target, the tile HINT selects, and the recommended line |

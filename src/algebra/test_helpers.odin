@@ -76,3 +76,13 @@ expression_from_text :: proc(t: ^testing.T, src: string) -> Expr_Id {
 	testing.expect(t, false, "expected a positive integer literal")
 	return Expr_Id(-1)
 }
+
+// Parses an equation, or an expression when there is no "=".
+parse_start_ok :: proc(t: ^testing.T, src: string, loc := #caller_location) -> Equation {
+	for i in 0 ..< len(src) {
+		if src[i] == '=' { return parse_ok(t, src, loc) }
+	}
+	eq, err := parse_expression(src)
+	testing.expectf(t, err == .None, "parsing %q failed with %v", src, err, loc = loc)
+	return eq
+}

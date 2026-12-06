@@ -62,17 +62,6 @@ given_an_inferred_target_when_compared_with_is_solved_then_it_is_the_solved_stat
 
 // ---- helpers for the search ------------------------------------------------
 
-// Parses an equation, or an expression when there is no "=".
-@(private = "file")
-parse_start_ok :: proc(t: ^testing.T, src: string, loc := #caller_location) -> Equation {
-	for i in 0 ..< len(src) {
-		if src[i] == '=' { return parse_ok(t, src, loc) }
-	}
-	eq, err := parse_expression(src)
-	testing.expectf(t, err == .None, "parsing %q failed with %v", src, err, loc = loc)
-	return eq
-}
-
 @(private = "file")
 target_ok :: proc(t: ^testing.T, start: Equation, loc := #caller_location) -> (Equation, bool) {
 	target, ok := infer_target(start)

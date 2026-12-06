@@ -13,8 +13,22 @@ alg_offer :: proc(eq: ^Equation, list: ^Move_List, m: Move) {
 	if _, ok := alg_perform(eq, m); ok { alg_push_move(list, m) }
 }
 
+// alg_offer when `checked`; otherwise adds `m` for the caller to perform.
+@(private = "package")
+alg_offer_if :: proc(eq: ^Equation, list: ^Move_List, m: Move, checked: bool) {
+	if checked { alg_offer(eq, list, m) } else { alg_push_move(list, m) }
+}
+
+// How many times alg_all_moves and alg_perform ran, so tests can hold
+// callers to their cost. Counted in test builds only.
+@(private = "package", thread_local)
+g_all_moves_calls: int
+@(private = "package", thread_local)
+g_perform_calls: int
+
 @(private = "package")
 alg_all_moves :: proc(eq: ^Equation) -> (moves: Move_List) {
+	when ODIN_TEST { g_all_moves_calls += 1 }
 	if eq.count == 0 || eq.overflow { return }
 	sides := [2]Side_Info{alg_analyze(eq, .Left), alg_analyze(eq, .Right)}
 	if !sides[0].ok || !sides[1].ok { return }
@@ -516,8 +530,15 @@ alg_operator_token_touches :: proc(
 	return false
 }
 
+// Adds the direct balance (or Distribute) moves `term` anchors. With
+// `checked`, only moves that perform; without, the caller performs them.
 @(private = "package")
-alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move_List) {
+alg_append_contextual_balance :: proc(
+	eq: ^Equation,
+	term: Expr_Id,
+	moves: ^Move_List,
+	checked := true,
+) {
 	if term == NO_EXPR || eq.rhs == NO_EXPR { return } 	// expressions have no sides to balance
 	for side in Side {
 		info := alg_analyze(eq, side)
@@ -529,7 +550,7 @@ alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move
 				for existing in moves.items[:moves.count] {
 					if existing == candidate { already_listed = true; break }
 				}
-				if !already_listed { alg_offer(eq, moves, candidate) }
+				if !already_listed { alg_offer_if(eq, moves, candidate, checked) }
 				continue
 			}
 			if t.kind != .Var && t.kind != .Const { continue }
@@ -540,7 +561,7 @@ alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move
 			for existing in moves.items[:moves.count] {
 				if existing == candidate { already_listed = true; break }
 			}
-			if !already_listed { alg_offer(eq, moves, candidate) }
+			if !already_listed { alg_offer_if(eq, moves, candidate, checked) }
 		}
 	}
 }
@@ -548,9 +569,22 @@ alg_append_contextual_balance :: proc(eq: ^Equation, term: Expr_Id, moves: ^Move
 valid_moves_by_expr :: proc(eq: Equation, selected: Maybe(Expr_Id) = nil) -> (out: Move_List) {
 	eq := eq
 	all := alg_all_moves(&eq)
+	return alg_moves_touching(&eq, &all, selected)
+}
+
+// The moves of `all` (alg_all_moves of `eq`) that touch `selected`; all of
+// them when nothing is selected.
+@(private = "package")
+alg_moves_touching :: proc(
+	eq: ^Equation,
+	all: ^Move_List,
+	selected: Maybe(Expr_Id),
+) -> (
+	out: Move_List,
+) {
 	term, has_term := selected.?
 	for m in all.items[:all.count] {
-		if has_term && !alg_move_touches(&eq, m, term) { continue }
+		if has_term && !alg_move_touches(eq, m, term) { continue }
 		alg_push_move(&out, m)
 	}
 	return
@@ -560,18 +594,34 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 	eq := eq
 	tokens := tokenize(eq)
 	if tok_idx < 0 || tok_idx >= tokens.count { return }
+	all := alg_all_moves(&eq)
+	return alg_token_moves(&eq, &tokens, &all, tok_idx)
+}
+
+// valid_moves_by_token on what the caller already worked out: `tokens`
+// (tokenize of `eq`), `all` (alg_all_moves of `eq`), tok_idx in range.
+// Without `checked`, the balance moves a token anchors are listed unchecked:
+// the caller performs every move it keeps.
+@(private = "package")
+alg_token_moves :: proc(
+	eq: ^Equation,
+	tokens: ^Token_List,
+	all: ^Move_List,
+	tok_idx: int,
+	checked := true,
+) -> (
+	out: Move_List,
+) {
 	if label_str(&tokens.items[tok_idx].text) == "=" {
 		// "=" anchors only the move that acts on both sides as a whole.
-		all := alg_all_moves(&eq)
 		for m in all.items[:all.count] {
 			if m.kind == .Swap_Sides { alg_push_move(&out, m) }
 		}
 		return
 	}
 
-	all := alg_all_moves(&eq)
 	for m in all.items[:all.count] {
-		if alg_token_touches_move(&eq, &tokens, tok_idx, m) {
+		if alg_token_touches_move(eq, tokens, tok_idx, m) {
 			alg_push_move(&out, m)
 		}
 	}
@@ -580,7 +630,7 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 	// recommender currently prefers simplifying another part of the equation.
 	tok := tokens.items[tok_idx]
 	if tok.kind != .Operator && tok.term != NO_EXPR {
-		alg_append_contextual_balance(&eq, tok.term, &out)
+		alg_append_contextual_balance(eq, tok.term, &out, checked)
 	}
 	if tok.kind == .Operator && out.count == 0 {
 		directions := [2]int{-1, 1}
@@ -590,7 +640,7 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 			    adjacent < tokens.count &&
 			    tokens.items[adjacent].side == tok.side {
 				if tokens.items[adjacent].term != NO_EXPR {
-					alg_append_contextual_balance(&eq, tokens.items[adjacent].term, &out)
+					alg_append_contextual_balance(eq, tokens.items[adjacent].term, &out, checked)
 					break
 				}
 				adjacent += direction
@@ -598,7 +648,7 @@ valid_moves_by_token :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 		}
 	}
 	if tok.kind == .Operator {
-		if target := alg_token_commute_target(&eq, &tokens, tok_idx); target != NO_EXPR {
+		if target := alg_token_commute_target(eq, tokens, tok_idx); target != NO_EXPR {
 			alg_push_move(&out, Move{.Commute, tok.side, target, {}})
 		}
 	}
@@ -621,12 +671,30 @@ Player_Move_List :: struct {
 // of range.
 tile_moves :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 	if eq.count == 0 || eq.overflow { return }
+	eq := eq
 	tokens := tokenize(eq)
 	if tok_idx < 0 || tok_idx >= tokens.count { return }
+	all := alg_all_moves(&eq)
+	return alg_tile_moves(&eq, &tokens, &all, tok_idx)
+}
+
+// tile_moves on what the caller already worked out: `tokens` (tokenize of
+// `eq`), `all` (alg_all_moves of `eq`), tok_idx in range; `checked` as in
+// alg_token_moves.
+@(private = "package")
+alg_tile_moves :: proc(
+	eq: ^Equation,
+	tokens: ^Token_List,
+	all: ^Move_List,
+	tok_idx: int,
+	checked := true,
+) -> (
+	out: Move_List,
+) {
 	tok := tokens.items[tok_idx]
 	switch {
-	case tok.term != NO_EXPR: return valid_moves_by_expr(eq, tok.term)
-	case tok.kind == .Operator: return valid_moves_by_token(eq, tok_idx)
+	case tok.term != NO_EXPR: return alg_moves_touching(eq, all, tok.term)
+	case tok.kind == .Operator: return alg_token_moves(eq, tokens, all, tok_idx, checked)
 	}
 	return
 }
@@ -636,35 +704,66 @@ tile_moves :: proc(eq: Equation, tok_idx: int) -> (out: Move_List) {
 // tile lists first, in valid_moves order, then the rest, tiles left to right.
 // Each move once; every one applies with apply_move. Empty for a zero-value
 // or overflowed equation.
-player_moves :: proc(eq: Equation) -> (out: Player_Move_List) {
+player_moves :: proc(eq: Equation) -> Player_Move_List {
+	return alg_player_moves(eq)
+}
+
+// player_moves, working `eq`'s moves out once. When `results` has room,
+// results[i] is apply_move's result for move i, so callers need not apply
+// the moves again.
+@(private = "package")
+alg_player_moves :: proc(eq: Equation, results: []Equation = nil) -> (out: Player_Move_List) {
 	if eq.count == 0 || eq.overflow { return }
-	add :: proc(out: ^Player_Move_List, eq: Equation, m: Move) {
+	eq := eq
+	tokens := tokenize(eq)
+	all := alg_all_moves(&eq)
+
+	// The tiles of one term (its brackets, a coefficient) list the same moves.
+	by_tile: [MAX_TOKENS]Move_List
+	for i in 0 ..< tokens.count {
+		term := tokens.items[i].term
+		shared := -1
+		if term != NO_EXPR {
+			for j in 0 ..< i {
+				if tokens.items[j].term == term { shared = j; break }
+			}
+		}
+		// Unchecked: `add` below performs every move it keeps, once.
+		by_tile[i] =
+			shared >= 0 ? by_tile[shared] : alg_tile_moves(&eq, &tokens, &all, i, checked = false)
+	}
+
+	add :: proc(
+		out: ^Player_Move_List,
+		results: []Equation,
+		eq: ^Equation,
+		all: ^Move_List,
+		m: Move,
+	) {
 		for c in out.items[:out.count] {
 			if c == m { return }
 		}
-		if out.count >= MAX_PLAYER_MOVES { return }
-		if _, ok := apply_move(eq, m); !ok { return }
+		if out.count >= MAX_PLAYER_MOVES || !alg_is_offered(eq, all, m) { return }
+		after, ok := alg_perform(eq, m)
+		if !ok { return }
+		if out.count < len(results) { results[out.count] = after }
 		out.items[out.count] = m
 		out.count += 1
 	}
-	tokens := tokenize(eq)
-	by_tile: [MAX_TOKENS]Move_List
-	for i in 0 ..< tokens.count { by_tile[i] = tile_moves(eq, i) }
 	listed :: proc(by_tile: []Move_List, m: Move) -> bool {
-		for list in by_tile {
-			list := list
+		for &list in by_tile {
 			for c in list.items[:list.count] {
 				if c == m { return true }
 			}
 		}
 		return false
 	}
-	recommended := valid_moves(eq)
-	for m in recommended.items[:recommended.count] {
-		if listed(by_tile[:tokens.count], m) { add(&out, eq, m) }
+	// The recommended moves are valid_moves(eq), that is `all`.
+	for m in all.items[:all.count] {
+		if listed(by_tile[:tokens.count], m) { add(&out, results, &eq, &all, m) }
 	}
 	for &list in by_tile[:tokens.count] {
-		for m in list.items[:list.count] { add(&out, eq, m) }
+		for m in list.items[:list.count] { add(&out, results, &eq, &all, m) }
 	}
 	return
 }
