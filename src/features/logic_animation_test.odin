@@ -162,36 +162,30 @@ given_a_commutation_when_animated_then_the_two_sides_swap_places :: proc(t: ^tes
 }
 
 @(test)
-given_de_morgan_when_animated_then_letters_travel_and_the_connective_is_replaced :: proc(
+given_an_implication_when_animated_then_letters_travel_and_the_connective_is_replaced :: proc(
 	t: ^testing.T,
 ) {
-	a, ok := animate(t, "¬(p ∧ q)", "¬", 0, .De_Morgan, .Forward)
+	a, ok := animate(t, "p → q", "→", 0, .Implication, .Forward)
 	if !ok { return }
-	// ¬ ( p ∧ q ) → ¬ p ∨ ¬ q
-	expect_mapping(t, &a, {0, -1, 1, -1, 4, -1})
-	want_matched := [?]bool{true, true, false, false, true}
+	// p → q → ¬ p ∨ q
+	expect_mapping(t, &a, {1, -1, 3})
+	want_matched := [?]bool{false, true, false, true}
 	for w, i in want_matched {
 		testing.expectf(t, a.result_matched[i] == w, "result tile %d matched: %v", i, w)
 	}
-	testing.expect_value(t, a.caption, "De Morgan's law")
+	testing.expect_value(t, a.caption, "Implication")
+	testing.expect_value(t, a.choreography, Logic_Choreography.Glide)
 }
 
 @(test)
 given_a_move_inside_a_larger_formula_when_animated_then_the_surroundings_stay_paired :: proc(
 	t: ^testing.T,
 ) {
-	// r ∧ ¬(p ∧ q) → r ∧ (¬p ∨ ¬q), De Morgan on the inner negation.
-	a, ok := animate(t, "r ∧ ¬(p ∧ q)", "¬", 0, .De_Morgan, .Forward)
+	// r ∧ (p → q) → r ∧ (¬p ∨ q), Implication on the inner arrow.
+	a, ok := animate(t, "r ∧ (p → q)", "→", 0, .Implication, .Forward)
 	if !ok { return }
-	// Source: r ∧ ¬ ( p ∧ q ); result: r ∧ ( ¬ p ∨ ¬ q )
-	testing.expect_value(t, a.source_to_result[0], 0) // r
-	testing.expect_value(t, a.source_to_result[1], 1) // the outer ∧
-	testing.expect_value(t, a.source_to_result[2], 3) // ¬ to the nearest ¬
-	testing.expect_value(t, a.source_to_result[3], 2) // (
-	testing.expect_value(t, a.source_to_result[4], 4) // p
-	testing.expect_value(t, a.source_to_result[5], -1) // the inner ∧ is replaced
-	testing.expect_value(t, a.source_to_result[6], 7) // q
-	testing.expect_value(t, a.source_to_result[7], 8) // )
+	// Source: r ∧ ( p → q ); result: r ∧ ( ¬ p ∨ q )
+	expect_mapping(t, &a, {0, 1, 2, 4, -1, 6, 7})
 }
 
 @(test)
@@ -596,6 +590,173 @@ given_a_backward_distribution_when_played_or_undone_then_it_starts_and_ends_on_t
 			t,
 			a.choreography == .Distribute,
 			"%q: mirrored Distribute",
+			c.src,
+		) { return }
+		first := logic_animation_frame(at_time(a, 0, .Forward), BOX)
+		last := logic_animation_frame(at_time(a, a.duration, .Forward), BOX)
+		undo_first := logic_animation_frame(at_time(a, 0, .Rewind), BOX)
+		undo_last := logic_animation_frame(at_time(a, a.duration, .Rewind), BOX)
+		if !testing.expectf(
+			t,
+			shows_exactly(&first, &a.source) &&
+			shows_exactly(&last, &a.result) &&
+			shows_exactly(&undo_first, &a.result) &&
+			shows_exactly(&undo_last, &a.source),
+			"%q: frames start and end on the formulas",
+			c.src,
+		) {
+			return
+		}
+	}
+}
+
+// ============================================================================
+// Feature: De Morgan's law passes its negation like Distribution
+//   Rule: forward, ¬(a ∘ b) lifts a copy of "¬" and carries it to a, then to
+//         b, outlining each as it lands ("PASSING NEGATION · 01 / 02"), then
+//         cross-fades into ¬a • ¬b ("AND BECOMES OR"). Backward plays the
+//         forward choreography of the inverse move, time reversed: the
+//         formula folds into ¬(a ∘ b), then the copies of ¬ are gathered
+//         ("GATHERING NEGATION").
+// ============================================================================
+
+@(private = "file")
+expect_de_morgan :: proc(
+	t: ^testing.T,
+	src: string,
+	text: string,
+	direction: logic.Direction,
+	targets: [2][2]int,
+	flip: [2]logic.Connective,
+	loc := #caller_location,
+) -> (
+	a: Logic_Animation,
+	ok: bool,
+) {
+	a = animate(t, src, text, 0, .De_Morgan, direction, loc) or_return
+	testing.expect_value(t, a.choreography, Logic_Choreography.Distribute, loc = loc)
+	testing.expect(t, a.distribution.negation, "the visiting part is a negation", loc = loc)
+	testing.expect_value(t, a.distribution.factor, [2]int{0, 0}, loc = loc)
+	testing.expect_value(t, a.distribution.targets, targets, loc = loc)
+	testing.expect_value(t, a.distribution.flip, flip, loc = loc)
+	testing.expect_value(t, a.duration, LOGIC_DISTRIBUTION_DURATION, loc = loc)
+	testing.expect_value(t, a.mirrored, direction == .Backward, loc = loc)
+	return a, true
+}
+
+@(test)
+given_a_de_morgan_move_when_animated_then_the_negation_and_its_two_terms_are_found :: proc(
+	t: ^testing.T,
+) {
+	// ¬ ( p ∧ q ): the negation, then p and q.
+	_, _ = expect_de_morgan(t, "¬(p ∧ q)", "¬", .Forward, {{2, 2}, {4, 4}}, {.And, .Or})
+	// ¬ ( ¬ p ∨ q ∧ r ): terms of several tiles.
+	_, _ = expect_de_morgan(
+		t,
+		"¬(¬p ∨ q ∧ r)",
+		"¬",
+		.Forward,
+		{{2, 3}, {5, 7}},
+		{.Or, .And},
+	)
+	// Backward, the ranges are those of the folded formula ¬ ( p ∧ q ).
+	_, _ = expect_de_morgan(t, "¬p ∨ ¬q", "∨", .Backward, {{2, 2}, {4, 4}}, {.Or, .And})
+	// Distribution is not a negation.
+	a, ok := animate(t, "p ∧ (q ∨ r)", "∧", 0, .Distribution, .Forward)
+	if ok { testing.expect(t, !a.distribution.negation, "Distribution passes a factor") }
+}
+
+@(test)
+given_a_forward_de_morgan_when_it_plays_then_the_negation_visits_each_term_in_turn :: proc(
+	t: ^testing.T,
+) {
+	a, ok := expect_de_morgan(t, "¬(p ∧ q)", "¬", .Forward, {{2, 2}, {4, 4}}, {.And, .Or})
+	if !ok { return }
+	n := a.source.count
+	pass := GP_DISTRIBUTION_PASS_DURATION
+
+	frame := logic_animation_frame(at_time(a, pass * 0.4, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Passing_Negation)
+	testing.expect_value(t, frame.stage, 1)
+	testing.expect_value(t, frame.stages, 2)
+	texts, count := card_items(&frame)
+	testing.expect(t, count == 1 && texts[0] == "¬", "the card reads ¬")
+	p := lg_tile_rect(BOX, n, 2)
+	frame = logic_animation_frame(at_time(a, pass * 0.9, .Forward), BOX)
+	testing.expect(t, frame.has_highlight && near(frame.highlight, p), "p is outlined")
+
+	frame = logic_animation_frame(at_time(a, pass * 1.9, .Forward), BOX)
+	testing.expect_value(t, frame.stage, 2)
+	q := lg_tile_rect(BOX, n, 4)
+	testing.expect(t, frame.has_highlight && near(frame.highlight, q), "q is outlined")
+
+	frame = logic_animation_frame(
+		at_time(a, 2 * pass + GP_DISTRIBUTION_SETTLE_DURATION / 2, .Forward),
+		BOX,
+	)
+	testing.expect_value(t, frame.banner, Logic_Banner.Flipped)
+	_, count = card_items(&frame)
+	testing.expect_value(t, count, 0)
+}
+
+@(test)
+given_a_backward_de_morgan_when_it_plays_then_it_folds_and_gathers_the_negations :: proc(
+	t: ^testing.T,
+) {
+	a, ok := expect_de_morgan(t, "¬p ∨ ¬q", "∨", .Backward, {{2, 2}, {4, 4}}, {.Or, .And})
+	if !ok { return }
+	pass, settle := GP_DISTRIBUTION_PASS_DURATION, GP_DISTRIBUTION_SETTLE_DURATION
+
+	frame := logic_animation_frame(at_time(a, settle / 2, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Flipped)
+	frame = logic_animation_frame(at_time(a, settle + pass * 0.6, .Forward), BOX)
+	testing.expect_value(t, frame.banner, Logic_Banner.Gathering_Negation)
+	testing.expect_value(t, frame.stage, 1)
+	texts, count := card_items(&frame)
+	testing.expect(t, count == 1 && texts[0] == "¬", "the card reads ¬")
+
+	// Every frame is the forward De Morgan of the result, time reversed.
+	forward, f_ok := animate(t, "¬(p ∧ q)", "¬", 0, .De_Morgan, .Forward)
+	if !f_ok { return }
+	for u in ([?]f32{0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1}) {
+		back := logic_animation_frame(at_time(a, u * a.duration, .Forward), BOX)
+		ahead := logic_animation_frame(at_time(forward, (1 - u) * a.duration, .Forward), BOX)
+		same := back.count == ahead.count && back.has_highlight == ahead.has_highlight
+		for k in 0 ..< min(back.count, ahead.count) {
+			x, y := back.items[k], ahead.items[k]
+			if x.tile.text != y.tile.text ||
+			   !near(x.rect, y.rect) ||
+			   math.abs(x.presence - y.presence) > 0.001 ||
+			   x.card != y.card {
+				same = false
+			}
+		}
+		if !testing.expectf(t, same, "at %v the frame mirrors the forward one", u) { return }
+	}
+}
+
+@(test)
+given_a_de_morgan_move_when_played_or_undone_then_it_starts_and_ends_on_the_formulas :: proc(
+	t: ^testing.T,
+) {
+	Case :: struct {
+		src, text: string,
+		direction: logic.Direction,
+	}
+	cases := [?]Case {
+		{"¬(p ∧ q)", "¬", .Forward},
+		{"¬(¬p ∨ q ∧ r)", "¬", .Forward},
+		{"s ∧ ¬(p ∨ q)", "¬", .Forward},
+		{"¬p ∨ ¬q", "∨", .Backward},
+		{"¬(p ∨ q) ∧ ¬r", "∧", .Backward},
+	}
+	for c in cases {
+		a, ok := animate(t, c.src, c.text, 0, .De_Morgan, c.direction)
+		if !ok { return }
+		if !testing.expectf(
+			t,
+			a.choreography == .Distribute,
+			"%q: passes the negation",
 			c.src,
 		) { return }
 		first := logic_animation_frame(at_time(a, 0, .Forward), BOX)

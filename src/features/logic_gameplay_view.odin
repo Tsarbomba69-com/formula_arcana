@@ -347,8 +347,31 @@ lg_draw_animation :: proc(v: ^Painter, s: ^Logic_Gameplay_State, box: shared.Rec
 	case .Factoring: banner = "FACTORING"
 	case .Gathering_Factor:
 		banner = fmt.bprintf(buf[:], "GATHERING FACTOR · %02d / %02d", frame.stage, frame.stages)
+	case .Passing_Negation:
+		banner = fmt.bprintf(buf[:], "PASSING NEGATION · %02d / %02d", frame.stage, frame.stages)
+	case .Gathering_Negation:
+		banner = fmt.bprintf(
+				buf[:],
+				"GATHERING NEGATION · %02d / %02d",
+				frame.stage,
+				frame.stages,
+			)
+	case .Flipped:
+		flip := a.distribution.flip
+		banner = fmt.bprintf(
+			buf[:],
+			"%s BECOMES %s",
+			lg_connective_word(flip[0]),
+			lg_connective_word(flip[1]),
+		)
 	}
 	gp_text(v, banner, box.x + box.w / 2, box.y + 14, 12, GP_TEAL, s.fonts.mono, .Center)
+}
+
+// ∧ / ∨ as the banner's mono font can print them.
+@(private = "file")
+lg_connective_word :: proc(op: logic.Connective) -> string {
+	return op == .And ? "AND" : "OR" // De Morgan only flips ∧ and ∨
 }
 
 // A tile part-way through melting (or re-forming, as time runs backwards):

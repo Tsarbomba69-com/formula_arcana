@@ -110,7 +110,7 @@ The LOGIC screen uses the same frame, painter and panel geometry:
 | `logic_workspace.odin` | LOGIC puzzle session: authored start and goal, par, selection (always the whole formula or a part), moves for the selection, hints, undo/restart, a tile cap |
 | `logic_gameplay.odin` | Screen state, input, apply/undo/restart/hint, layout, the SCOPE text (`lg_scope_text`) |
 | `logic_gameplay_view.odin` | Drawing the LOGIC panels, tiles and move animations |
-| `logic_animation.odin` | Move, undo and restart animations as pure data (`logic_animation_frame`): tiles glide to their new places, except Distribution: forward passes its factor to each term like the Transformation screen's Distribute, and backward (factoring) plays that choreography mirrored |
+| `logic_animation.odin` | Move, undo and restart animations as pure data (`logic_animation_frame`): tiles glide to their new places, except Distribution and De Morgan: forward Distribution passes its factor to each term like the Transformation screen's Distribute, forward De Morgan passes its ¬ the same way (PASSING NEGATION, then AND BECOMES OR), and each law's backward direction plays its choreography mirrored |
 | `logic_puzzles.odin` | Parsing a LOGIC puzzle and its move cap (`LOGIC_MAX_MOVES`) |
 
 `screens.odin` sends a puzzle whose category authors its goal (`goal_is_authored`, LOGIC) to the LOGIC screen and every other puzzle to the Transformation screen.

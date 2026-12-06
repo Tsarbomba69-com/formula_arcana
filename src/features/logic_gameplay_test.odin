@@ -852,17 +852,19 @@ given_a_move_when_applied_then_it_plays_forward_under_the_rules_name_and_ends ::
 	t: ^testing.T,
 ) {
 	ctx := lg_context()
-	s := lg_open(t, &ctx, MIRROR)
+	s := lg_open(t, &ctx, BROKEN_PROMISE)
 	capture: Gameplay_Test_Capture
+	lg_click_tile(t, &s, "→")
+	lg_click_move(t, &s, .Implication, .Forward)
 
-	_ = lg_key(&s, .Confirm) // De Morgan
+	_ = lg_key(&s, .Confirm)
 
 	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.Move)
 	testing.expect_value(t, s.animation.playback, Gameplay_Playback.Forward)
-	testing.expect_value(t, s.animation.caption, "De Morgan's law")
+	testing.expect_value(t, s.animation.caption, "Implication")
 	lg_tick(&s, LOGIC_MOVE_DURATION / 2)
 	lg_draw(&s, ctx, &capture)
-	testing.expect(t, lg_has(&capture, "DE MORGAN'S LAW"), "the banner names the law")
+	testing.expect(t, lg_has(&capture, "IMPLICATION"), "the banner names the law")
 	testing.expect(t, lg_has(&capture, "p") && lg_has(&capture, "q"), "the tiles are drawn")
 	lg_tick(&s, LOGIC_MOVE_DURATION)
 	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
@@ -944,11 +946,13 @@ given_a_renderer_with_layers_when_an_undo_rewinds_then_vanishing_tiles_melt :: p
 	t: ^testing.T,
 ) {
 	ctx := lg_layer_context()
-	s := lg_open(t, &ctx, MIRROR)
+	s := lg_open(t, &ctx, BROKEN_PROMISE)
 	capture: Gameplay_Test_Capture
-	_ = lg_key(&s, .Confirm) // De Morgan: ∧ ( ) give way to ∨ and a second ¬
+	lg_click_tile(t, &s, "→")
+	lg_click_move(t, &s, .Implication, .Forward)
+	_ = lg_key(&s, .Confirm) // Implication: → gives way to ∨ and a second ¬
 
-	// Forward, a quarter in: ∧ ( ) are fading out, nothing melts.
+	// Forward, a quarter in: → is fading out, nothing melts.
 	lg_tick(&s, LOGIC_MOVE_DURATION / 4)
 	lg_draw(&s, ctx, &capture)
 	testing.expect_value(t, capture.melt_count, 0)
@@ -1069,4 +1073,68 @@ given_a_long_part_when_selected_then_its_scope_shrinks_to_fit_beside_the_legend 
 	size := lg_size_of(&capture, "SCOPE: p ∧ q ∨ q ∧ r ∨ r ∧ p → p ∨ q ∨ r")
 	if !testing.expect(t, size > 0, "the scope names the part, without its brackets") { return }
 	testing.expectf(t, size < full, "the long scope shrinks below %v, got %v", full, size)
+}
+
+// ============================================================================
+// Feature: De Morgan's law passes its negation on the LOGIC screen
+// ============================================================================
+
+@(test)
+given_de_morgan_when_applied_on_screen_then_the_negation_is_passed_term_by_term :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	s := lg_open(t, &ctx, MIRROR)
+	_ = lg_key(&s, .Confirm) // De Morgan: ¬(p ∧ q) → ¬p ∨ ¬q
+	if !testing.expect_value(t, s.animation.choreography, Logic_Choreography.Distribute) { return }
+	testing.expect_value(t, s.animation.caption, "De Morgan's law")
+
+	capture: Gameplay_Test_Capture
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION * 0.4)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(
+		t,
+		lg_has(&capture, "PASSING NEGATION · 01 / 02"),
+		"the first pass is announced",
+	)
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION)
+	capture = {}
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "PASSING NEGATION · 02 / 02"), "the second pass")
+	lg_tick(&s, GP_DISTRIBUTION_PASS_DURATION * 0.6 + GP_DISTRIBUTION_SETTLE_DURATION / 2)
+	capture = {}
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "AND BECOMES OR"), "the connective's flip is announced")
+	lg_tick(&s, LOGIC_DISTRIBUTION_DURATION)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
+}
+
+@(test)
+given_a_backward_de_morgan_when_applied_on_screen_then_the_negations_are_gathered :: proc(
+	t: ^testing.T,
+) {
+	ctx := lg_context()
+	puzzle := Puzzle {
+		title    = "FOLD",
+		category = .Logic,
+		start    = "¬p ∨ ¬q",
+		goal     = "¬(p ∧ q)",
+		par      = 1,
+	}
+	s := lg_open_puzzle(t, &ctx, puzzle)
+	if !lg_click_tile(t, &s, "∨") { return }
+	if !lg_click_move(t, &s, .De_Morgan, .Backward) { return }
+	_ = lg_click(&s, s.apply_node)
+	if !testing.expect(t, s.animation.mirrored, "the mirrored choreography plays") { return }
+
+	capture: Gameplay_Test_Capture
+	lg_tick(&s, GP_DISTRIBUTION_SETTLE_DURATION / 2)
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "OR BECOMES AND"), "the flip is announced first")
+	lg_tick(&s, GP_DISTRIBUTION_SETTLE_DURATION / 2 + GP_DISTRIBUTION_PASS_DURATION * 0.5)
+	capture = {}
+	lg_draw(&s, ctx, &capture)
+	testing.expect(t, lg_has(&capture, "GATHERING NEGATION · 01 / 02"), "the first gathering")
+	lg_tick(&s, LOGIC_DISTRIBUTION_DURATION)
+	testing.expect_value(t, s.animation.kind, Logic_Animation_Kind.None)
 }

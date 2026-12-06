@@ -18,6 +18,9 @@ import "core:math"
 // Backward Distribution (factoring) is its mirror: the forward choreography of
 // the inverse move, time reversed. The formula cross-fades into the bracketed
 // one, then a copy of the factor leaves each term and merges into the factor.
+// De Morgan's law plays the same way with its negation for the factor:
+// forward, a copy of "¬" visits a, then b, of ¬(a ∘ b), and the formula
+// cross-fades into ¬a • ¬b; backward is the mirror.
 //
 // Pure data and timing; drawing is in logic_gameplay_view.odin, which draws
 // whatever logic_animation_frame says.
@@ -31,14 +34,17 @@ LOGIC_DISTRIBUTION_DURATION :: 2 * GP_DISTRIBUTION_PASS_DURATION + GP_DISTRIBUTI
 // How a Move animation's tiles behave.
 Logic_Choreography :: enum {
 	Glide, // surviving tiles travel, removed ones fade out, new ones fade in
-	Distribute, // forward Distribution: the factor is passed to each term
+	Distribute, // Distribution or De Morgan: the factor is passed to each term
 }
 
-// Forward Distribution, a ∘ (b • c): source tile ranges, first and last
-// inclusive (brackets included where the formula prints them).
+// Forward Distribution, a ∘ (b • c), or forward De Morgan, ¬(b ∘ c): tile
+// ranges, first and last inclusive (brackets included where the formula
+// prints them).
 Logic_Distribution :: struct {
-	factor:  [2]int, // "a ∘": a's tiles, then the connective
-	targets: [2][2]int, // b's tiles, then c's
+	factor:   [2]int, // "a ∘": a's tiles, then the connective; De Morgan: the ¬
+	targets:  [2][2]int, // b's tiles, then c's
+	negation: bool, // De Morgan: the factor passed is a negation
+	flip:     [2]logic.Connective, // De Morgan: the connective before → after the move
 }
 
 // What the banner over the formula says during a forward Move.
@@ -48,6 +54,9 @@ Logic_Banner :: enum {
 	Distributed, // "DISTRIBUTED"
 	Factoring, // backward: "FACTORING", while the formula folds into brackets
 	Gathering_Factor, // backward: "GATHERING FACTOR · 01 / 02"
+	Passing_Negation, // De Morgan: "PASSING NEGATION · 01 / 02"
+	Gathering_Negation, // backward De Morgan: "GATHERING NEGATION · 01 / 02"
+	Flipped, // De Morgan's cross-fade: "AND BECOMES OR" (distribution.flip)
 }
 
 Logic_Animation_Kind :: enum {
@@ -120,13 +129,15 @@ logic_move_animation :: proc(
 	a.result = logic.formula_tiles(after)
 	if a.source.count == 0 || a.result.count == 0 { return {}, false }
 	lg_align_tiles(&a)
-	if move.rule == .Distribution {
+	if move.rule == .Distribution || move.rule == .De_Morgan {
+		find := move.rule == .Distribution ? lg_find_distribution : lg_find_de_morgan
 		d: Logic_Distribution
 		found := false
 		if move.direction == .Forward {
-			d, found = lg_find_distribution(before, a.source, move.at)
-		} else if inverse, has := lg_inverse_distribution(before, after); has {
-			d, found = lg_find_distribution(after, a.result, inverse)
+			d, found = find(before, a.source, move.at)
+		} else if inverse, has := lg_inverse_move(before, after, move.rule); has {
+			d, found = find(after, a.result, inverse)
+			d.flip = {d.flip[1], d.flip[0]} // played backwards, the dual becomes the original
 		}
 		if found {
 			a.choreography = .Distribute
@@ -352,14 +363,47 @@ lg_find_distribution :: proc(
 	return d, true
 }
 
-// The node of `after` where forward Distribution gives back `before`: the
-// bracketed subformula a backward Distribution (factoring) produced.
+// The negation and the two terms of a forward De Morgan at `at`, ¬(b ∘ c),
+// as tile ranges (a negation's first tile is its ¬). found == false when the
+// formula is not a negated binary there; the move has already checked that
+// ∘ is ∧ or ∨.
 @(private = "file")
-lg_inverse_distribution :: proc(before, after: logic.Formula) -> (at: logic.Formula_Id, ok: bool) {
+lg_find_de_morgan :: proc(
+	f: logic.Formula,
+	tiles: logic.Tile_List,
+	at: logic.Formula_Id,
+) -> (
+	d: Logic_Distribution,
+	found: bool,
+) {
+	f := f
+	if int(at) < 0 || int(at) >= f.count { return }
+	neg := f.nodes[at].(logic.Not) or_return
+	inner := f.nodes[neg.operand].(logic.Bin) or_return
+	span := logic.subtree_span(f, tiles, at) or_return
+	d.factor = {span[0], span[0]}
+	d.targets[0] = logic.subtree_span(f, tiles, inner.left) or_return
+	d.targets[1] = logic.subtree_span(f, tiles, inner.right) or_return
+	d.negation = true
+	d.flip = {inner.op, inner.op == .And ? .Or : .And}
+	return d, true
+}
+
+// The node of `after` where `rule` played forward gives back `before`: the
+// subformula a backward move produced (Distribution: the bracketed one; De
+// Morgan: the negation).
+@(private = "file")
+lg_inverse_move :: proc(
+	before, after: logic.Formula,
+	rule: logic.Rule,
+) -> (
+	at: logic.Formula_Id,
+	ok: bool,
+) {
 	for i in 0 ..< after.count {
 		moves := logic.valid_moves(after, logic.Formula_Id(i))
 		for m in moves.items[:moves.count] {
-			if m.rule != .Distribution || m.direction != .Forward { continue }
+			if m.rule != rule || m.direction != .Forward { continue }
 			result := logic.apply_move(after, m)
 			if result.error == .None && logic.same_formula(result.formula, before) {
 				return m.at, true
@@ -391,7 +435,7 @@ lg_distribution_frame :: proc(
 	pass_time := 2 * GP_DISTRIBUTION_PASS_DURATION
 	if time >= pass_time {
 		settle := clamp((time - pass_time) / GP_DISTRIBUTION_SETTLE_DURATION, 0, 1)
-		frame.banner = a.mirrored ? .Factoring : .Distributed
+		frame.banner = d.negation ? .Flipped : a.mirrored ? .Factoring : .Distributed
 		for i in 0 ..< n {
 			lg_push_frame_tile(frame, from.items[i], lg_tile_rect(box, n, i), 1 - settle)
 		}
@@ -407,10 +451,10 @@ lg_distribution_frame :: proc(
 		0,
 		1,
 	)
-	frame.banner = .Passing_Factor
+	frame.banner = d.negation ? .Passing_Negation : .Passing_Factor
 	frame.stage, frame.stages = stage + 1, 2
 	if a.mirrored { 	// reversed, the passes run last to first
-		frame.banner = .Gathering_Factor
+		frame.banner = d.negation ? .Gathering_Negation : .Gathering_Factor
 		frame.stage = 2 - stage
 	}
 	for i in 0 ..< n {
