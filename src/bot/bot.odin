@@ -19,6 +19,7 @@ package bot
 
 import "../core"
 import "../features"
+import "../logic"
 import "../shared"
 import "core:fmt"
 import "core:strings"
@@ -48,6 +49,9 @@ Check :: enum {
 	Undo, // undo restores the previous formula and rewinds the move's animation
 	Filter, // a category tab lists only that category's moves
 	Solved_State, // a solved puzzle offers no move and rejects Apply
+	Selection, // LOGIC: a tile selects the part it names; clicking it again, the whole formula
+	Hint, // LOGIC: HINT selects the solver's next move without applying it
+	Par, // LOGIC: following the hints solves the puzzle in exactly its par
 }
 
 Violation :: struct {
@@ -62,6 +66,13 @@ Report :: struct {
 	transitions: int, // moves applied and checked
 	states:      int, // distinct formulas checked
 	kinds:       [features.Move_Kind]int, // transitions per move kind
+	rules:       [logic.Rule]int, // LOGIC transitions per law
+}
+
+// The screen a watcher is shown: Transformation, or LOGIC.
+Bot_Screen :: union {
+	^features.Gameplay_State,
+	^features.Logic_Gameplay_State,
 }
 
 // ---- Headed mode -----------------------------------------------------------------
@@ -87,43 +98,48 @@ Watch_Stop :: enum {
 // acting on, after the bot changed it; it may block (pause) and set status.stop.
 Watcher :: struct {
 	data:   rawptr,
-	frame:  proc(data: rawptr, s: ^features.Gameplay_State, status: ^Watch_Status),
+	frame:  proc(data: rawptr, screen: Bot_Screen, status: ^Watch_Status),
 	status: Watch_Status,
 }
 
 // Input helpers (bot_click, bot_tick, ...) are called from everywhere without a
 // Run, so the watcher is per thread; nil when headless (the CI test).
-@(private = "file", thread_local)
+@(private, thread_local)
 g_watcher: ^Watcher
 // > 0 while the bot probes copies a player would never see (tab checks, the
 // scan for the recommended move's tile).
-@(private = "file", thread_local)
+@(private, thread_local)
 g_quiet: int
-@(private = "file", thread_local)
-g_last_shown: ^features.Gameplay_State
+@(private, thread_local)
+g_last_shown: Bot_Screen
 
 // Frames the cursor takes to glide to a button, and holds it pressed.
 BOT_GLIDE_FRAMES :: 14
 BOT_PRESS_FRAMES :: 5
 
-@(private = "file")
+@(private)
 bot_watching :: proc() -> bool {
 	return g_watcher != nil && g_quiet == 0 && g_watcher.status.stop == .None
 }
 
 @(private = "file")
 bot_show :: proc(s: ^features.Gameplay_State) {
-	if !bot_watching() { return }
-	g_last_shown = s
-	g_watcher.frame(g_watcher.data, s, &g_watcher.status)
+	bot_show_screen(s)
 }
 
-@(private = "file")
+@(private)
+bot_show_screen :: proc(screen: Bot_Screen) {
+	if !bot_watching() { return }
+	g_last_shown = screen
+	g_watcher.frame(g_watcher.data, screen, &g_watcher.status)
+}
+
+@(private)
 bot_stopped :: proc() -> bool {
 	return g_watcher != nil && g_watcher.status.stop != .None
 }
 
-@(private = "file")
+@(private)
 bot_status :: proc(path: string, exploring: bool) {
 	if g_watcher == nil { return }
 	g_watcher.status.path = path
@@ -295,25 +311,25 @@ bot_current_text :: proc(s: ^features.Gameplay_State) -> string {
 	return bot_text(features.workspace_current(&s.workspace))
 }
 
-@(private = "file")
+@(private)
 bot_join :: proc(path, step: string) -> string {
 	// Always a copy: `step` often points into a short-lived Label.
 	if path == "" { return strings.clone(step, context.temp_allocator) }
 	return fmt.tprintf("%s → %s", path, step)
 }
 
-@(private = "file")
+@(private)
 Run :: struct {
 	report: ^Report,
 	ctx:    features.Context,
 	puzzle: features.Puzzle,
 	form:   features.Goal_Form,
-	target: string, // the inferred goal, e.g. "x = 21"
+	target: string, // the goal: inferred ("x = 21") or, for LOGIC, as authored
 	seen:   map[string]bool, // "formula|move" pairs already checked
 	frames: ^[4]Frame, // scratch frames, heap-allocated (they are large)
 }
 
-@(private = "file")
+@(private)
 bot_fail :: proc(run: ^Run, path: string, check: Check, format: string, args: ..any) {
 	append(
 		&run.report.violations,
@@ -333,10 +349,10 @@ bot_fail :: proc(run: ^Run, path: string, check: Check, format: string, args: ..
 // ---- Continuity: the formula never jumps at an animation's edges ------------------
 
 // Glyphs drawn inside the formula box (below the banner line), solid enough to see.
-@(private = "file")
-bot_formula_glyphs :: proc(s: ^features.Gameplay_State, frame: ^Frame) -> (out: [dynamic]Glyph) {
+@(private)
+bot_formula_glyphs :: proc(origin_x: f32, frame: ^Frame) -> (out: [dynamic]Glyph) {
 	out.allocator = context.temp_allocator
-	box := features.gp_rect_formula_box(s.origin_x)
+	box := features.gp_rect_formula_box(origin_x)
 	BANNER_BAND :: f32(26) // the move banner sits at the top of the box
 	for g in frame.glyphs[:frame.count] {
 		if g.alpha < 128 { continue }
@@ -360,7 +376,7 @@ bot_formula_glyphs :: proc(s: ^features.Gameplay_State, frame: ^Frame) -> (out: 
 
 // Glyphs of `a` with no counterpart (same text and size, within tolerance) in
 // `b`, and vice versa, as "text@x,y" lists; "" when the formulas look the same.
-@(private = "file")
+@(private)
 bot_glyph_diff :: proc(a, b: []Glyph) -> string {
 	used := make([]bool, len(b), context.temp_allocator)
 	missing: [dynamic]string
@@ -383,16 +399,19 @@ bot_glyph_diff :: proc(a, b: []Glyph) -> string {
 	return strings.join(missing[:min(len(missing), 8)], " ", context.temp_allocator)
 }
 
-@(private = "file")
+@(private)
 bot_expect_continuous :: proc(
 	run: ^Run,
 	path: string,
 	check: Check,
 	what: string,
-	s: ^features.Gameplay_State,
+	origin_x: f32,
 	animated, still: ^Frame,
 ) {
-	diff := bot_glyph_diff(bot_formula_glyphs(s, animated)[:], bot_formula_glyphs(s, still)[:])
+	diff := bot_glyph_diff(
+		bot_formula_glyphs(origin_x, animated)[:],
+		bot_formula_glyphs(origin_x, still)[:],
+	)
 	if diff != "" { bot_fail(run, path, check, "%s: %s", what, diff) }
 }
 
@@ -552,7 +571,7 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 			path,
 			.Start_Continuity,
 			"first frame vs before",
-			s,
+			s.origin_x,
 			first,
 			still_before,
 		)
@@ -577,7 +596,7 @@ bot_check_move :: proc(run: ^Run, s: ^features.Gameplay_State, parent: string) -
 			path,
 			.End_Continuity,
 			"last frame vs after",
-			s,
+			s.origin_x,
 			&run.frames[2],
 			still_after,
 		)
@@ -806,19 +825,25 @@ play_puzzle :: proc(
 	}
 }
 
-// Whether the bot plays `puzzle`. It drives the Transformation screen, so it
-// skips puzzles whose goal is authored (LOGIC, on its own screen); play_catalog
-// and the headed bot pass over them.
-bot_plays :: proc(puzzle: features.Puzzle) -> bool {
-	return !features.goal_is_authored(puzzle.category)
+// Plays catalog puzzle `index` on the screen it opens: the Transformation
+// screen, or the LOGIC screen for a puzzle with an authored goal.
+play_any_puzzle :: proc(
+	report: ^Report,
+	index: int,
+	depth := BOT_EXPLORE_DEPTH,
+	ctx: Maybe(features.Context) = nil,
+) {
+	if features.goal_is_authored(features.PUZZLES[index].category) {
+		play_logic_puzzle(report, index, min(depth, BOT_LOGIC_EXPLORE_DEPTH), ctx)
+	} else {
+		play_puzzle(report, index, depth, ctx)
+	}
 }
 
 // Plays every puzzle in the catalog.
 play_catalog :: proc() -> (report: Report) {
 	report.violations.allocator = context.temp_allocator
-	for puzzle, i in features.PUZZLES {
-		if bot_plays(puzzle) { play_puzzle(&report, i) }
-	}
+	for i in 0 ..< len(features.PUZZLES) { play_any_puzzle(&report, i) }
 	return
 }
 
@@ -841,10 +866,9 @@ play_catalog_watched :: proc(
 	last := only_first ? first : len(features.PUZZLES) - 1
 	for i in first ..= last {
 		if watcher.status.stop == .Quit { break }
-		if !bot_plays(features.PUZZLES[i]) { continue }
 		watcher.status.stop = .None
 		watcher.status.puzzle = i
-		play_puzzle(&report, i, depth, ctx)
+		play_any_puzzle(&report, i, depth, ctx)
 	}
 	return
 }

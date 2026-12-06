@@ -66,6 +66,7 @@ Viewer :: struct {
 	// The state on screen: a copy of the bot's, laid out for the window. The bot
 	// plays (and checks) at a fixed viewport; resizing only changes the picture.
 	shown:              ^features.Gameplay_State,
+	shown_logic:        ^features.Logic_Gameplay_State, // the same, for LOGIC puzzles
 }
 
 g_textures: platform.Texture_Manager
@@ -141,14 +142,6 @@ parse_options :: proc() -> (o: Options, ok: bool) {
 				fmt.eprintfln("--puzzle takes 1 … %d", len(features.PUZZLES))
 				return
 			}
-			if !bot.bot_plays(features.PUZZLES[n - 1]) {
-				fmt.eprintfln(
-					"puzzle %d is %s: the bot plays the Transformation screen only",
-					n,
-					features.CATEGORIES[features.PUZZLES[n - 1].category].name,
-				)
-				return
-			}
 			o.first = n - 1
 			i += 1
 		case "--depth":
@@ -177,7 +170,7 @@ parse_options :: proc() -> (o: Options, ok: bool) {
 
 // Called by the bot once per simulated frame; shows it at the chosen speed and
 // handles the keys. Blocks while paused.
-viewer_frame :: proc(data: rawptr, s: ^features.Gameplay_State, status: ^bot.Watch_Status) {
+viewer_frame :: proc(data: rawptr, screen: bot.Bot_Screen, status: ^bot.Watch_Status) {
 	v := (^Viewer)(data)
 	if status.puzzle != v.puzzle_shown {
 		v.puzzle_shown = status.puzzle
@@ -210,7 +203,7 @@ viewer_frame :: proc(data: rawptr, s: ^features.Gameplay_State, status: ^bot.Wat
 		if v.paused && rl.IsKeyPressed(.PERIOD) { v.step = true }
 		if !v.paused && v.debt < 1 { return }
 
-		viewer_render(v, s, status)
+		viewer_render(v, screen, status)
 		if v.step {
 			v.step = false
 			v.debt = 0
@@ -228,22 +221,33 @@ viewer_frame :: proc(data: rawptr, s: ^features.Gameplay_State, status: ^bot.Wat
 	}
 }
 
-viewer_render :: proc(v: ^Viewer, s: ^features.Gameplay_State, status: ^bot.Watch_Status) {
+viewer_render :: proc(v: ^Viewer, screen: bot.Bot_Screen, status: ^bot.Watch_Status) {
 	// Drawing allocates scratch text; keep it out of the bot's temp allocator,
 	// which holds the states it is still exploring.
 	context.temp_allocator = virtual.arena_allocator(&v.frame_arena)
 	defer free_all(context.temp_allocator)
 
 	v.ctx.viewport = shared.viewport_of(rl.GetScreenWidth(), rl.GetScreenHeight())
-	v.shown^ = s^
-	features.layout_gameplay(v.shown, &v.ctx)
-
 	r := v.ctx.renderer
 	r.begin_frame()
 	r.clear({24, 28, 36, 255})
-	features.draw_gameplay(v.shown, v.ctx)
+	// Where the bot's pointer is, in design units of the bot's own viewport.
+	pointer_scale, origin_x, shown_origin_x: f32
+	switch s in screen {
+	case ^features.Gameplay_State:
+		v.shown^ = s^
+		features.layout_gameplay(v.shown, &v.ctx)
+		features.draw_gameplay(v.shown, v.ctx)
+		pointer_scale, origin_x, shown_origin_x = s.viewport.scale, s.origin_x, v.shown.origin_x
+	case ^features.Logic_Gameplay_State:
+		v.shown_logic^ = s^
+		features.layout_logic_gameplay(v.shown_logic, &v.ctx)
+		features.draw_logic_gameplay(v.shown_logic, v.ctx)
+		pointer_scale, origin_x, shown_origin_x =
+			s.viewport.scale, s.origin_x, v.shown_logic.origin_x
+	}
 	viewer_draw_overlay(v, status)
-	viewer_draw_cursor(v, s, status)
+	viewer_draw_cursor(v, pointer_scale, shown_origin_x - origin_x, status)
 	r.end_frame()
 }
 
@@ -254,9 +258,9 @@ viewer_cycle_cursor :: proc(v: ^Viewer) {
 
 // The bot's cursor is in its own viewport's pixels; map it through design units
 // (whose origin shifts with the aspect ratio) to the window.
-viewer_draw_cursor :: proc(v: ^Viewer, s: ^features.Gameplay_State, status: ^bot.Watch_Status) {
-	design := status.pointer / max(s.viewport.scale, 0.001)
-	design.x += v.shown.origin_x - s.origin_x
+viewer_draw_cursor :: proc(v: ^Viewer, bot_scale, origin_shift: f32, status: ^bot.Watch_Status) {
+	design := status.pointer / max(bot_scale, 0.001)
+	design.x += origin_shift
 	p := rl.Vector2(design * v.ctx.viewport.scale)
 	if features.is_custom_cursor(&v.cursor, &v.ctx) || v.cursor.label_time > 0 {
 		features.track_cursor(&v.cursor, {position = shared.Vec2(p), down = status.pointer_down})
@@ -409,6 +413,8 @@ main :: proc() {
 	defer virtual.arena_destroy(&v.frame_arena)
 	v.shown = new(features.Gameplay_State)
 	defer free(v.shown)
+	v.shown_logic = new(features.Logic_Gameplay_State)
+	defer free(v.shown_logic)
 	v.ctx = {
 		viewport = shared.viewport_of(WINDOW_W, WINDOW_H),
 		renderer = platform.raylib_renderer(&g_textures, &g_fonts),
