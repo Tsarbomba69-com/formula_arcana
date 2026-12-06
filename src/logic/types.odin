@@ -1,5 +1,7 @@
 package logic
 
+import "../engine"
+
 // The LOGIC engine: propositional formulas over single-letter variables, kept
 // separate from `algebra` (a different term language, see docs/ROADMAP.md).
 //
@@ -22,7 +24,7 @@ package logic
 
 MAX_NODES :: 48
 MAX_VARIABLES :: 6 // distinct letters in one formula (a 64-row truth table)
-LABEL_CAP :: 96
+LABEL_CAP :: engine.LABEL_CAP
 
 // ---- Formula tree ----------------------------------------------------------
 

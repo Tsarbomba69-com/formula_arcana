@@ -114,6 +114,9 @@ cmd_test() {
     echo "[odin] Running feature tests..."
     odin test "${SRC_DIR}/features" ${VET_FLAGS}
 
+    echo "[odin] Running engine utility tests..."
+    odin test "${SRC_DIR}/engine" ${VET_FLAGS}
+
     echo "[odin] Running algebra tests..."
     odin test "${SRC_DIR}/algebra" ${VET_FLAGS}
 

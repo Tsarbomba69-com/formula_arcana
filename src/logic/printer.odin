@@ -1,5 +1,7 @@
 package logic
 
+import "../engine"
+
 // Writes `f` into `buf` in canonical form and returns the written part:
 //   - Unicode connectives (¬ ∧ ∨ → ↔ ⊤ ⊥), one space around each binary one,
 //     none after ¬: "¬p ∨ ¬q".
@@ -12,31 +14,18 @@ package logic
 format_formula :: proc(f: Formula, buf: []u8) -> string {
 	f := f
 	if !has_node(&f, f.root) { return "" }
-	w := Writer {
+	w := Printer {
 		buf = buf,
 	}
 	write_node(&w, &f, f.root, 0)
 	if w.overflow || w.broken { return "" }
-	return string(buf[:w.len])
+	return engine.writer_text(&w)
 }
 
-@(private = "package")
-Writer :: struct {
-	buf:      []u8,
-	len:      int,
-	overflow: bool, // buf is too small
-	broken:   bool, // a node id points outside the arena
-}
-
-@(private = "package")
-write :: proc(w: ^Writer, s: string) {
-	if w.overflow { return }
-	if w.len + len(s) > len(w.buf) {
-		w.overflow = true
-		return
-	}
-	copy(w.buf[w.len:], s)
-	w.len += len(s)
+@(private = "file")
+Printer :: struct {
+	using writer: engine.Writer,
+	broken:       bool, // a node id points outside the arena
 }
 
 // Binding strength: higher binds tighter. Letters, constants and ¬ bind
@@ -90,29 +79,29 @@ SYMBOL := [Connective]string {
 
 // `min_strength`: the weakest binding this position can hold without brackets.
 @(private = "file")
-write_node :: proc(w: ^Writer, f: ^Formula, id: Formula_Id, min_strength: int) {
+write_node :: proc(w: ^Printer, f: ^Formula, id: Formula_Id, min_strength: int) {
 	if !has_node(f, id) {
 		w.broken = true
 		return
 	}
 	bracket := needs_brackets(f, id, min_strength)
-	if bracket { write(w, "(") }
+	if bracket { engine.write(w, "(") }
 	switch n in f.nodes[id] {
 	case Var:
 		letter := [1]u8{n.name}
-		write(w, string(letter[:]))
-	case Const: write(w, n.value ? "⊤" : "⊥")
+		engine.write(w, string(letter[:]))
+	case Const: engine.write(w, n.value ? "⊤" : "⊥")
 	case Not:
-		write(w, "¬")
+		engine.write(w, "¬")
 		write_node(w, f, n.operand, ATOM_STRENGTH)
 	case Bin:
 		left_min, right_min := operand_minimums(n.op)
 		write_node(w, f, n.left, left_min)
-		write(w, SYMBOL[n.op])
+		engine.write(w, SYMBOL[n.op])
 		write_node(w, f, n.right, right_min)
 	case: w.broken = true
 	}
-	if bracket { write(w, ")") }
+	if bracket { engine.write(w, ")") }
 }
 
 // Whether `id` names a node of `f`: false for every id of an empty formula.

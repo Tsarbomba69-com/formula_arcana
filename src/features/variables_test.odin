@@ -58,9 +58,14 @@ given_the_theme_catalog_when_checked_then_every_icon_theme_has_its_own_art_on_di
 			if !testing.expectf(t, icon != nil, "%v icon %d has a path", theme, slot) { continue }
 			testing.expectf(t, !seen[icon], "%v icon %d (%s) is used twice", theme, slot, icon)
 			seen[icon] = true
-			// Paths are relative to the repository root, the game's working
-			// directory and the test runner's.
-			testing.expectf(t, os.exists(string(icon)), "%s is on disk", icon)
+			// Paths are relative to the repository root (the game's working
+			// folder). Resolve them from this file, not from wherever the
+			// tests run (an editor's test runner starts in the package).
+			on_disk, _ := os.join_path(
+				{#directory, "..", "..", string(icon)},
+				context.temp_allocator,
+			)
+			testing.expectf(t, os.exists(on_disk), "%s is on disk", on_disk)
 		}
 	}
 }

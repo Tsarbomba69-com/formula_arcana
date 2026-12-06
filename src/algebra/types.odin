@@ -1,10 +1,12 @@
 package algebra
 
+import "../engine"
+
 MAX_NODES :: 64
 MAX_TOKENS :: 24
 MAX_MOVES :: 8
 MAX_TERMS :: 16
-LABEL_CAP :: 96
+LABEL_CAP :: engine.LABEL_CAP
 
 EQUIVALENCE_NOTE :: "Equivalent for every x ∈ ℝ"
 DISTRIBUTIVE_ADDITION_RULE :: "Addition: a(b + c) = ab + ac"

@@ -1,5 +1,7 @@
 package algebra
 
+import "../engine"
+
 @(private = "package")
 tok_push :: proc(out: ^Token_List, kind: Token_Kind, text: string, term: Expr_Id, side: Side) {
 	if out.count >= MAX_TOKENS { return }
@@ -17,11 +19,11 @@ tok_push :: proc(out: ^Token_List, kind: Token_Kind, text: string, term: Expr_Id
 // One tile for a constant's magnitude: "17", "7/2".
 tok_push_rational :: proc(out: ^Token_List, v: Rational, term: Expr_Id, side: Side) {
 	tmp: [48]u8
-	w := Writer {
+	w := engine.Writer {
 		buf = tmp[:],
 	}
 	w_rational_mag(&w, v)
-	tok_push(out, .Constant, w_text(&w), term, side)
+	tok_push(out, .Constant, engine.writer_text(&w), term, side)
 }
 
 // "3x − 4 = 2x + 17" → 3 x − 4 = 2 x + 17  (9 tiles). Operators are not selectable.

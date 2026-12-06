@@ -1,9 +1,12 @@
 package logic
 
+import "../engine"
+
 // ============================================================================
 // The text of what a tile selects, for the screen's "SCOPE: …" line: the
 // subformula a tile names, printed from the tiles with the printer's spacing,
-// so it reads as format_formula prints it. Mirrors algebra/scope.odin.
+// so it reads as format_formula prints it. algebra/scope.odin does the same
+// for equations; both space operators with engine.write_spaced.
 // ============================================================================
 
 // Room for the text of any part of a formula the game can show.
@@ -16,20 +19,14 @@ SCOPE_TEXT_CAP :: LABEL_CAP * 2
 format_tiles :: proc(tiles: Tile_List, lo, hi: int, buf: []u8) -> string {
 	tiles := tiles
 	if lo < 0 || hi >= tiles.count || lo > hi { return "" }
-	w := Writer {
+	w := engine.Writer {
 		buf = buf,
 	}
 	for tile in tiles.items[lo:hi + 1] {
-		if tile.kind == .Connective {
-			write(&w, " ")
-			write(&w, tile.text)
-			write(&w, " ")
-		} else {
-			write(&w, tile.text)
-		}
+		engine.write_spaced(&w, tile.text, tile.kind == .Connective)
 	}
 	if w.overflow { return "" }
-	return string(buf[:w.len])
+	return engine.writer_text(&w)
 }
 
 // Whether `node` is `at` or lies under it in `f`. False when `at` is not a

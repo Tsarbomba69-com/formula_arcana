@@ -1,9 +1,13 @@
 package algebra
 
+import "../engine"
+
 // ============================================================================
 // The text of what a tile selects, for the screen's "SCOPE: …" line: a term
 // (its sign included) or the operation an operator joins, printed from the
 // tiles with the canonical spacing, so it reads as format_equation prints it.
+// logic/scope.odin does the same for formulas; both space operators with
+// engine.write_spaced.
 // ============================================================================
 
 // Room for the text of any span of a formula the game can show.
@@ -16,20 +20,14 @@ SCOPE_TEXT_CAP :: 512
 format_tokens :: proc(tokens: Token_List, lo, hi: int, buf: []u8) -> string {
 	tokens := tokens
 	if lo < 0 || hi >= tokens.count || lo > hi { return "" }
-	w := Writer {
+	w := engine.Writer {
 		buf = buf,
 	}
 	for i in lo ..= hi {
-		text := label_str(&tokens.items[i].text)
-		if tokens.items[i].kind == .Operator && !scope_is_sign(&tokens, i, lo) {
-			w_str(&w, " ")
-			w_str(&w, text)
-			w_str(&w, " ")
-		} else {
-			w_str(&w, text)
-		}
+		operator := tokens.items[i].kind == .Operator && !scope_is_sign(&tokens, i, lo)
+		engine.write_spaced(&w, label_str(&tokens.items[i].text), operator)
 	}
-	return w_text(&w)
+	return engine.writer_text(&w)
 }
 
 // The tiles of additive term `term` (brackets included), with the "−" before

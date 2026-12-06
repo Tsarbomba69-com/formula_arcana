@@ -77,7 +77,7 @@ solve_text :: proc(
 	loc := #caller_location,
 ) -> (
 	start, target: Equation,
-	s: Solver_Result,
+	s: Solution,
 ) {
 	start = parse_start_ok(t, src, loc)
 	ok: bool
@@ -103,7 +103,7 @@ expect_replays_to_target :: proc(
 	t: ^testing.T,
 	src: string,
 	start, target: Equation,
-	s: Solver_Result,
+	s: Solution,
 	loc := #caller_location,
 ) -> bool {
 	s := s
@@ -558,11 +558,11 @@ given_a_solution_when_its_first_move_is_made_then_one_move_fewer_solves_the_rest
 @(test)
 given_too_few_moves_allowed_when_solved_then_there_is_no_solution :: proc(t: ^testing.T) {
 	_, _, s := solve_text(t, START, 3)
-	testing.expect_value(t, s.status, Solver_Status.No_Solution)
+	testing.expect_value(t, s.status, Solve_Status.No_Solution)
 	testing.expect_value(t, s.count, 0)
 	testing.expect(t, s.states > 1, "the search should visit states")
 	_, _, s = solve_text(t, START, 4)
-	testing.expect_value(t, s.status, Solver_Status.Solved)
+	testing.expect_value(t, s.status, Solve_Status.Solved)
 }
 
 @(test)
@@ -593,9 +593,9 @@ given_a_target_the_start_cannot_reach_when_solved_then_there_is_no_solution :: p
 given_a_zero_value_start_or_target_when_solved_then_it_is_empty :: proc(t: ^testing.T) {
 	start := parse_ok(t, "x + 7 = 12")
 	target := parse_ok(t, "x = 5")
-	testing.expect_value(t, solve({}, target, 8).status, Solver_Status.Empty)
-	testing.expect_value(t, solve(start, {}, 8).status, Solver_Status.Empty)
-	zero: Solver_Result
+	testing.expect_value(t, solve({}, target, 8).status, Solve_Status.Empty)
+	testing.expect_value(t, solve(start, {}, 8).status, Solve_Status.Empty)
+	zero: Solution
 	testing.expect(t, zero.status != .Solved, "a zero value never reads as solved")
 }
 
@@ -603,7 +603,7 @@ given_a_zero_value_start_or_target_when_solved_then_it_is_empty :: proc(t: ^test
 given_the_same_puzzle_when_solved_twice_then_the_same_moves_come_back :: proc(t: ^testing.T) {
 	_, _, a := solve_text(t, "3/2(x − 4) + 8 = 2x + 17", MAX_SOLUTION_MOVES)
 	_, _, b := solve_text(t, "3/2(x − 4) + 8 = 2x + 17", MAX_SOLUTION_MOVES)
-	if !testing.expect_value(t, a.status, Solver_Status.Solved) { return }
+	if !testing.expect_value(t, a.status, Solve_Status.Solved) { return }
 	testing.expect_value(t, b.count, a.count)
 	testing.expect(t, a.moves == b.moves, "the same moves, in the same order")
 }
@@ -611,12 +611,12 @@ given_the_same_puzzle_when_solved_twice_then_the_same_moves_come_back :: proc(t:
 @(test)
 given_a_move_limit_outside_the_range_when_solved_then_it_is_clamped :: proc(t: ^testing.T) {
 	_, _, s := solve_text(t, START, 1000)
-	testing.expect_value(t, s.status, Solver_Status.Solved)
+	testing.expect_value(t, s.status, Solve_Status.Solved)
 	testing.expect_value(t, s.count, 4)
 	_, _, s = solve_text(t, "x + 7 = 12", -1)
-	testing.expect_value(t, s.status, Solver_Status.No_Solution)
+	testing.expect_value(t, s.status, Solve_Status.No_Solution)
 	_, _, s = solve_text(t, "x = 4", -1)
-	testing.expect_value(t, s.status, Solver_Status.Solved)
+	testing.expect_value(t, s.status, Solve_Status.Solved)
 }
 
 @(private = "file")
@@ -640,7 +640,7 @@ given_a_puzzle_where_an_unrecommended_move_is_shorter_when_solved_then_the_solve
 	// first, cancel the right-hand 3x) takes 5.
 	src :: "2(x + 1) + 1 = 3x + 1"
 	start, target, s := solve_text(t, src, 8)
-	if !testing.expect_value(t, s.status, Solver_Status.Solved) { return }
+	if !testing.expect_value(t, s.status, Solve_Status.Solved) { return }
 	if !testing.expect_value(t, s.count, 4) { return }
 	if !expect_replays_to_target(t, src, start, target, s) { return }
 	testing.expect(t, !reachable_within(start, target, 3), "the oracle finds no 3-move solution")

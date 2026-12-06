@@ -1,5 +1,7 @@
 package algebra
 
+import "../engine"
+
 @(private = "package")
 Spec_Kind :: enum {
 	Const,
@@ -144,7 +146,7 @@ alg_assemble :: proc(src: ^Equation, l, r: []Spec) -> (out: Equation, ok: bool) 
 
 // Text of a standalone sum of specs ("−12 + 8").
 @(private = "package")
-alg_specs_text :: proc(src: ^Equation, specs: []Spec, w: ^Writer) {
+alg_specs_text :: proc(src: ^Equation, specs: []Spec, w: ^engine.Writer) {
 	tmp: Equation
 	root := alg_build_side(&tmp, src, specs)
 	alg_print_side(&tmp, root, w)

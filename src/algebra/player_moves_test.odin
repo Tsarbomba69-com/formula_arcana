@@ -151,7 +151,7 @@ given_a_search_when_it_runs_then_it_works_out_each_equation_s_moves_once :: proc
 	unreachable := parse_ok(t, "x = 999")
 	g_all_moves_calls = 0
 	r := solve(start, unreachable, 4)
-	testing.expect_value(t, r.status, Solver_Status.No_Solution)
+	testing.expect_value(t, r.status, Solve_Status.No_Solution)
 	// Each equation visited is expanded at most once (the last layer never).
 	testing.expectf(
 		t,

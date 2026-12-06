@@ -1,5 +1,6 @@
 package algebra
 
+import "../engine"
 import "base:intrinsics"
 
 // Exact rational number.
@@ -23,13 +24,14 @@ make_rational :: proc(num, den: i64) -> (r: Rational, ok: bool) {
 }
 
 // Canonical text of `r`: "7/2", "−7/2" (U+2212), "4" when den == 1.
-// The result aliases `buf` and is truncated (never overruns) when `buf` is too small.
+// The result aliases `buf`; when `buf` is too small it holds only the pieces
+// that fit (engine.Writer), never overrunning or splitting a character.
 format_rational :: proc(r: Rational, buf: []u8) -> string {
-	w := Writer {
+	w := engine.Writer {
 		buf = buf,
 	}
 	w_rational_signed(&w, r)
-	return w_text(&w)
+	return engine.writer_text(&w)
 }
 
 // True when `r` is a whole number (den == 1).

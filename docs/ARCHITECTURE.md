@@ -18,6 +18,7 @@ The current codebase contains an interactive main menu, a puzzle-selection flow,
 | Screen flow and UI | `src/features/` | Screen state, navigation, menu, puzzle selection, the two gameplay screens and their animations, par and hints |
 | Equation engine | `src/algebra/` | Parsing, tokenizing, move recommendation, the moves each tile offers, rewriting, equivalence, shortest-solution search |
 | Logic engine | `src/logic/` | Propositional formulas: parsing, printing, truth tables, laws as moves, formula tiles, shortest-solution search |
+| Engine utilities | `src/engine/` | What the term engines share: the bounded text `Writer` and `LABEL_CAP`, and the bounded breadth-first search bookkeeping with the `Solution` result |
 | Testing bot | `src/bot/` | Plays every puzzle through gameplay input and checks general rules on every move; `headed/` watches it in a window |
 | Reusable application/UI foundations | `src/core/` | Events, navigation, configuration/progress values, UI tree and drawing |
 | ABI and reload loader | `src/hot_reload/` | ABI declarations, dynamic library lifecycle, source watcher |
@@ -60,6 +61,7 @@ src/
 ├── features/                 # Screen flow and game-facing feature code
 ├── algebra/                  # Equation engine (no UI, no host dependencies)
 ├── logic/                    # Propositional-logic engine behind the LOGIC screen
+├── engine/                   # Writer and bounded search shared by the engines
 ├── bot/                      # Testing bot (headless tests; headed/ shows it in a window)
 ├── hot_reload/               # ABI, loader, and development source watcher
 ├── platform/                 # Raylib window, renderer, texture/font managers
@@ -141,6 +143,10 @@ Balance moves return a simplified result but deliberately keep the operation exp
 
 The logic package is a second, independent engine for propositional formulas (∧ ∨ ¬ → ↔ ⊤ ⊥). It has no UI or host dependencies. It parses (with ASCII aliases) and prints canonically, compares meanings by truth table, offers laws as moves at any subformula (`valid_moves`, `apply_move`), splits a formula into tiles that each select a subformula (`formula_tiles`), prints what a tile selects for the SCOPE line (`scope.odin`: `part_span`, `format_tiles`, as in algebra, on top of the subtree helpers `subtree_has` and `subtree_span` the screen and animations share), and finds shortest solutions (`solve`, bounded by `MAX_SEARCH_STATES`) for par and hints. A LOGIC goal is authored, since a formula has no single solved form to infer.
 
+### Engine utilities: `src/engine/`
+
+What the term engines share, so a third engine (PHYSICS) starts from one copy. `text.odin`: `Writer`, which writes a piece whole or not at all and stops at the first piece that does not fit (so text is never cut inside a character; `overflow` says so), `write_spaced` (the operator spacing both SCOPE printers use), and `LABEL_CAP`, which each engine re-exports. `search.odin`: `Search($Move)`, the bookkeeping of a bounded breadth-first search (a string arena of canonical state keys, the seen set, parent links and depth, the state limit, the path back), and the result type `Solution($Move)` with `Solve_Status`, which each engine names as its own `Solution`. Each engine still runs its own loop over its own state: algebra keeps the current layer of whole equations, so its moves replay exactly; logic keeps only the keys, re-parses each state to expand it, and carries each move's node over by its path from the root when it rebuilds the solution. The span-finding halves of the two `scope.odin` files stay apart, since one walks tokens with signs and bracket depth and the other walks a formula tree.
+
 ### Testing bot: `src/bot/`
 
 The bot plays every catalog puzzle through gameplay input only (clicks, keys, frame ticks) against a capture renderer, on the screen the puzzle opens. It follows the recommended moves (LOGIC: the hints), explores every move a tile offers a few moves off that line, and on the Transformation screen replays each puzzle by HINT and Apply alone. Every move is checked against general rules (`Check` in [bot.odin](../src/bot/bot.odin)). `headed/` runs the same bot in a window.
@@ -181,7 +187,7 @@ Variable themes (`src/features/variables.odin`) replace a puzzle's variable lett
 The current practical dependency boundaries are:
 
 - `features` depends on `core`, `shared`, `algebra`, and `logic`, and names engine symbols fully qualified (`algebra.Equation`, `logic.apply_move`).
-- `algebra` and `logic` depend only on Odin's standard library, and not on each other.
+- `algebra` and `logic` depend only on `engine` and Odin's standard library, and not on each other. `engine` depends only on the standard library.
 - `bot` depends on `features`, `algebra`, `logic`, `core`, and `shared`; nothing depends on it.
 - `core` uses `shared` values and renderer contracts where needed.
 - `platform` implements shared renderer/resource behavior using Raylib.
